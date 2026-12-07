@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Drawing.Common" Version="8.0.*" />
+    <Compile Include="../../../src/core/ImportedIcon.cs" Link="Core/ImportedIcon.cs" />
+    <Compile Include="../../../src/core/Rules.cs" Link="Core/Rules.cs" />
+    <Compile Include="../../../Services/CustomIconImage.cs" Link="Services/CustomIconImage.cs" />
+    <Compile Include="../../../Services/EmbeddedIcon.cs" Link="Services/EmbeddedIcon.cs" />
+    <Compile Include="../../../Services/IconSelectionFile.cs" Link="Services/IconSelectionFile.cs" />
+    <Compile Include="../../../src/core/IniIo.cs" Link="Core/IniIo.cs" />
+    <Compile Include="../../../src/core/Ini.cs" Link="Core/Ini.cs" />
+    <Compile Include="../../../src/core/Cache.cs" Link="Core/Cache.cs" />
+    <Compile Include="../../../src/core/Mark.cs" Link="Core/Mark.cs" />
+    <Compile Include="../../../src/core/Command.cs" Link="Core/Command.cs" />
+    <Compile Include="../../../src/core/AutoDemark.cs" Link="Core/AutoDemark.cs" />
+    <Compile Include="../../../Services/PayloadCopy.cs" Link="Services/PayloadCopy.cs" />
+  </ItemGroup>
+</Project>

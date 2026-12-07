@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- sparse package：只提供「包身份」，二进制仍在 %LOCALAPPDATA%\FolderMarker -->
+<Package
+    xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:uap10="http://schemas.microsoft.com/appx/manifest/uap/windows10/10"
+    xmlns:desktop4="http://schemas.microsoft.com/appx/manifest/desktop/windows10/4"
+    xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
+    xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    IgnorableNamespaces="uap uap10 desktop4 desktop5 com rescap">
+
+  <!-- 1.0.0.41：主程序统一命名 FolderMarker.exe，刷新菜单命令目标。 -->
+  <!-- 1.0.0.40：彩色调色板按背景选 H/L，自定义图标使用专用 A 资源。 -->
+  <!-- 1.0.0.39：修复经典菜单显式子项的进程内加载注册，并刷新 Explorer 命令枚举。 -->
+  <!-- 1.0.0.38：增加自定义图标动作；新版菜单 B45，经典菜单显式子项 B46，共享批量选择流程。 -->
+  <!-- 1.0.0.37：按 target size 把两处拆开（实测：任务栏取 24 档、菜单父项取 16 档）。
+         targetsize-16/20 → 去底白文件夹（右键菜单父项）
+         targetsize-24+   → 圆角深色底应用图标（任务栏/开始菜单）
+       注意：若把系统缩放改到 150%，菜单可能改取 24 档而变成圆角底，
+       届时把 SMALL_SIZES 调到 24 再重生成即可。 -->
+  <!-- 1.0.0.36：彩色探针版（每档尺寸染不同颜色），用于测定任务栏/菜单各取哪档。 -->
+  <!-- 1.0.0.35：unplated 变体也换成「圆角深色底 + 白文件夹」应用图标。
+       实测 Win11 任务栏读的是 unplated 变体（只改 base logo.png 无效，
+       运行时 WM_SETICON 也压不住），所以 unplated 必须与应用图标一致。 -->
+  <!-- 1.0.0.34：底板图标 logo.png 改为「圆角深色底 + 白文件夹」的应用图标。
+       之前 base 与 unplated 都是去底白文件夹，导致任务栏/Alt-Tab 显示成白文件夹、
+       没有圆角底。现在分工明确：
+         logo.png                     = 应用图标（圆角深色底）→ 任务栏/开始菜单
+         logo.targetsize-*_altform-*  = 去底白文件夹        → 新版右键菜单父项
+       unplated 变体由 logo-menu.png 生成，见 tools/make_unplated_targets.py。 -->
+  <!-- 1.0.0.33：二级菜单三图标(palette/clear/manage)按系统主题反转，
+       shell.dll 的 cmd_icon 改为按 AppsUseLightTheme 动态返回 bright/dark 版。
+       版本递增强制 RegisterMenu 重注册，让 Explorer 加载新 DLL。 -->
+  <!-- 1.0.0.32：补 altform-lightunplated 全套资源。GitHub issue #1077 明确：
+       浅色主题(AppsUseLightTheme=1)下 Explorer 找的是 lightunplated 而非 unplated，
+       缺它→fallback 到 plated→镀强调色。当前系统正是浅色主题。 -->
+  <!-- 1.0.0.31：修正 targetsize 资源命名！上版写成 logo.png.targetsize-N（多了 .png），
+       makepri 把 qualifier 接到 logo.png 后面索引成错误的 logo.png.png，shell 查不到 → 仍镀色。
+       正确写法是裸名 logo.targetsize-N_altform-unplated.png（makepri dump 隔离实验验证）。 -->
+  <!-- 1.0.0.30：按微软官方规则补 target-based unplated 图标（logo.png.targetsize-N_altform-unplated.png），
+       让 PRI 索引出 TargetSize+AlternateForm 复合限定符 —— 这才是去掉新版菜单父项强调色底的正解。
+       此前只有 logo.altform-unplated.png（无 TargetSize），只覆盖任务栏，不覆盖右键菜单。 -->
+  <!-- 1.0.0.29：新版菜单父项图标描边改品牌深蓝（原中性灰被 Explorer 实时镀成强调色，换主题就变青/红）。 -->
+  <!-- 1.0.0.28：重新生成启动卡图标（app.ico 圆角底），强制重注册刷新 unplated 缓存。 -->
+  <!-- 1.0.0.27：加 resources.pri 索引 altform-unplated 图标，去掉 Explorer 镀的强调色底。 -->
+  <!-- 1.0.0.26：菜单图标改为去底白文件夹 + 细描边，经典/新版菜单统一。 -->
+  <!-- 1.0.0.25：在 VisualElements 加 AppListEntry="none"，
+       sparse 包不再往开始菜单「所有应用 / 最近添加」注册应用条目 ——
+       否则和安装器建的 {userprograms}\文件夹标记.lnk 一起，开始菜单出现两个。 -->
+  <!-- 1.0.0.24：从单 Verb 扩成 3 Verb（颜色 / 清除标记 / 管理）。
+       Win11 新版菜单在「一个包只挂一个 Verb」时会把它直接平铺到右键顶层，
+       表现为没有「文件夹标记」父级、只剩「颜色」；挂 3 个 Verb 后 Explorer
+       会自动收进一个以 DisplayName 命名的应用 flyout，恢复三级结构。
+       版本必须递增，RegisterMenu.ps1 靠版本号判断要不要重新注册。 -->
+  <Identity Name="FolderMarkerShell"
+            Publisher="CN=FolderMarker"
+            Version="1.0.0.41"
+            ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>文件夹标记</DisplayName>
+    <PublisherDisplayName>FolderMarker</PublisherDisplayName>
+    <Logo>Assets\logo.png</Logo>
+    <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22621.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="zh-CN" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App"
+                 Executable="FolderMarker.exe"
+                 uap10:TrustLevel="mediumIL"
+                 uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements
+          AppListEntry="none"
+          DisplayName="文件夹标记"
+          Description="右键给文件夹加颜色标记"
+          BackgroundColor="transparent"
+          Square150x150Logo="Assets\logo.png"
+          Square44x44Logo="Assets\logo.png" />
+      <Extensions>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:SurrogateServer DisplayName="FolderMarkerShell">
+              <com:Class Id="6F1D3A28-8C7E-4B1A-9E25-3D5C8A0F7B45"
+                        Path="FolderMarker.Shell.dll" ThreadingModel="STA" />
+              <com:Class Id="6F1D3A29-8C7E-4B1A-9E25-3D5C8A0F7B46"
+                        Path="FolderMarker.Shell.dll" ThreadingModel="STA" />
+              <!-- 原有 3 个命令对应 shell_native.c 的 g_clsids[0..2]：
+                   颜色分组(B41) / 清除标记(B43) / 管理(B44)。
+                   之前只声明了 B41 一个类，另外两个 Verb 没有可用的 COM 类。 -->
+              <com:Class Id="6F1D3A24-8C7E-4B1A-9E25-3D5C8A0F7B41"
+                        Path="FolderMarker.Shell.dll"
+                        ThreadingModel="STA" />
+              <com:Class Id="6F1D3A26-8C7E-4B1A-9E25-3D5C8A0F7B43"
+                        Path="FolderMarker.Shell.dll"
+                        ThreadingModel="STA" />
+              <com:Class Id="6F1D3A27-8C7E-4B1A-9E25-3D5C8A0F7B44"
+                        Path="FolderMarker.Shell.dll"
+                        ThreadingModel="STA" />
+            </com:SurrogateServer>
+          </com:ComServer>
+        </com:Extension>
+        <desktop4:Extension Category="windows.fileExplorerContextMenus">
+          <desktop4:FileExplorerContextMenus>
+            <!-- 只挂「文件夹」本身。空白处（Directory\Background）不再挂 ——
+                 那里没有选中对象，菜单会显得多余 -->
+            <desktop5:ItemType Type="Directory">
+              <!-- Id 用数字前缀固定顺序：Explorer 按 Verb Id 字母序排列
+                   flyout 里的命令，直接写 Color/Clear/Manage 会排成 Clear/Color/Manage。
+                   4 个 Verb → Explorer 自动生成「文件夹标记」应用 flyout（第二层），
+                   颜色再展开成 7 色、自定义颜色和恢复上次颜色（第三层）。 -->
+              <desktop5:Verb Id="FM01Color"  Clsid="6F1D3A24-8C7E-4B1A-9E25-3D5C8A0F7B41" />
+              <desktop5:Verb Id="FM01Icon"   Clsid="6F1D3A28-8C7E-4B1A-9E25-3D5C8A0F7B45" />
+              <desktop5:Verb Id="FM02Clear"  Clsid="6F1D3A26-8C7E-4B1A-9E25-3D5C8A0F7B43" />
+              <desktop5:Verb Id="FM03Manage" Clsid="6F1D3A27-8C7E-4B1A-9E25-3D5C8A0F7B44" />
+            </desktop5:ItemType>
+          </desktop4:FileExplorerContextMenus>
+        </desktop4:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+</Package>

@@ -1,0 +1,75 @@
+<Page
+    x:Class="FolderMarker.WinUI3.Pages.RootsPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:FolderMarker.WinUI3.Pages">
+
+    <Page.Resources>
+        <!-- 每行：图标 + 路径 + 标记数 + 可达状态 -->
+        <DataTemplate x:Key="RootTemplate" x:DataType="local:RootItem">
+            <Grid Height="44" Padding="12,0" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE753;" FontSize="14" VerticalAlignment="Center"
+                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <TextBlock Grid.Column="1" Text="{x:Bind Path}" FontSize="13"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="{x:Bind MarkText}" FontSize="12"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Ellipse Width="8" Height="8" Fill="{x:Bind StatusBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{x:Bind Status}" FontSize="12"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </DataTemplate>
+    </Page.Resources>
+
+    <Grid Padding="24,16,24,20" RowSpacing="14">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Spacing="2">
+            <TextBlock Text="共享盘同步" FontSize="26" FontWeight="SemiBold" />
+            <TextBlock Text="标记状态存在文件夹自己的 desktop.ini 里会跟着共享盘走；每台电脑导入一次目录后，图标缓存自动跟上"
+                       FontSize="12" TextWrapping="Wrap"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBox x:Name="RootInput" PlaceholderText="\\server\share 或共享文件夹路径（也可以直接把文件夹拖进来）"
+                     AllowDrop="True" DragOver="RootInput_DragOver" Drop="RootInput_Drop" />
+            <Button Grid.Column="1" Content="添加" Style="{StaticResource AccentButtonStyle}" Click="Add_Click" />
+            <Button Grid.Column="2" Content="导入选中（立即扫描）" Click="Import_Click" />
+        </Grid>
+
+        <Border Grid.Row="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1" CornerRadius="8">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <ListView x:Name="RootList" SelectionMode="Single"
+                          ItemTemplate="{StaticResource RootTemplate}" />
+                <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Padding="12">
+                    <Button Content="删除选中" Click="Remove_Click" Background="Transparent" BorderThickness="0" />
+                    <TextBlock x:Name="Hint" FontSize="12" VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Page>

@@ -1,0 +1,337 @@
+<Page
+    x:Class="FolderMarker.WinUI3.Pages.AppearancePage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup>
+                <!-- 宽 ≥640：完整排布 -->
+                <VisualState x:Name="Wide">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="640" />
+                    </VisualState.StateTriggers>
+                </VisualState>
+                <!-- 窄 <640：收边距、隐藏行说明、缩小控件 -->
+                <VisualState x:Name="Narrow">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="0" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <!-- 页面边距和其它页保持一致（24），窄窗也不收 -->
+                        <Setter Target="ThemeHeader.Padding" Value="12,0" />
+                        <Setter Target="MaterialHeader.Padding" Value="12,0" />
+                        <Setter Target="ThemeBox.Width" Value="110" />
+                        <Setter Target="PickerBox.Width" Value="110" />
+                        <Setter Target="MaterialBox.Width" Value="120" />
+                        <Setter Target="SolidOpacitySlider.Width" Value="110" />
+                        <Setter Target="SolidOpacitySlider.MinWidth" Value="110" />
+                        <Setter Target="SolidOpacityText.Width" Value="34" />
+                        <Setter Target="MaterialDensitySlider.Width" Value="110" />
+                        <Setter Target="MaterialDensitySlider.MinWidth" Value="110" />
+                        <Setter Target="MaterialDensityText.Width" Value="34" />
+                        <Setter Target="PickRow.Height" Value="50" />
+                        <Setter Target="PickRow.Padding" Value="12,0,12,0" />
+                        <Setter Target="TopRow.Height" Value="50" />
+                        <Setter Target="TopRow.Padding" Value="12,0,12,0" />
+                        <Setter Target="ResetRow.Height" Value="50" />
+                        <Setter Target="ResetRow.Padding" Value="12,0,12,0" />
+                        <Setter Target="OpRow.Height" Value="50" />
+                        <Setter Target="OpRow.Padding" Value="12,0,12,0" />
+                        <Setter Target="ScrimRow.Height" Value="50" />
+                        <Setter Target="ScrimRow.Padding" Value="12,0,12,0" />
+                        <Setter Target="DenRow.Height" Value="50" />
+                        <Setter Target="DenRow.Padding" Value="12,0,12,0" />
+                        <Setter Target="FadeRow.Height" Value="50" />
+                        <Setter Target="FadeRow.Padding" Value="12,0,12,0" />
+                        <Setter Target="Div1.Margin" Value="12,0,12,0" />
+                        <Setter Target="Div2.Margin" Value="12,0,12,0" />
+                        <Setter Target="Div3.Margin" Value="12,0,12,0" />
+                        <Setter Target="Div4.Margin" Value="12,0,12,0" />
+                        <Setter Target="Div5.Margin" Value="12,0,12,0" />
+                        <Setter Target="Div6.Margin" Value="12,0,12,0" />
+                        <Setter Target="Div7.Margin" Value="12,0,12,0" />
+                        <Setter Target="Div8.Margin" Value="12,0,12,0" />
+                        <Setter Target="ThemeHint.Padding" Value="12,6,12,10" />
+                        <Setter Target="PickDesc.Visibility" Value="Collapsed" />
+                        <Setter Target="TopDesc.Visibility" Value="Collapsed" />
+                        <Setter Target="ResetDesc.Visibility" Value="Collapsed" />
+                        <Setter Target="OpDesc.Visibility" Value="Collapsed" />
+                        <Setter Target="ScrimDesc.Visibility" Value="Collapsed" />
+                        <Setter Target="DenDesc.Visibility" Value="Collapsed" />
+                        <Setter Target="FadeDesc.Visibility" Value="Collapsed" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+            <StackPanel x:Name="PageRoot" Padding="24,16,24,24" Spacing="16">
+                <StackPanel Spacing="2">
+                    <TextBlock Text="外观" FontSize="26" FontWeight="SemiBold" />
+                    <TextBlock Text="点开卡片调节详细设置，改动即时生效"
+                               FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+
+                <!-- 卡片一：外观主题 -->
+                <Border CornerRadius="8"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    <StackPanel>
+                        <!-- 头部：图标 + 标题/副标题 + 下拉框 + 折叠箭头。
+                             下拉框盖在点击区上面，点它不会触发折叠 -->
+                        <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Padding="0" Click="ToggleThemeCard">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <ContentPresenter />
+                                </ControlTemplate>
+                            </Button.Template>
+                            <Grid x:Name="ThemeHeader" Height="60" Padding="16,0" ColumnSpacing="12" Background="Transparent">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Image x:Name="ThemeIcon" Width="24" Height="24" />
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="外观主题" FontSize="14" FontWeight="SemiBold" />
+                                    <TextBlock Text="窗口与取色器的深浅色主题" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <ComboBox x:Name="ThemeBox" Grid.Column="2" Width="140"
+                                          VerticalAlignment="Center"
+                                          SelectionChanged="Theme_Changed" />
+                                <FontIcon x:Name="ThemeChevron" Grid.Column="3" FontSize="12"
+                                          Glyph="&#xE76C;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Button>
+
+                        <!-- 展开区 -->
+                        <StackPanel x:Name="ThemeDetails" Visibility="Collapsed">
+                            <Rectangle x:Name="Div1" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                       Margin="52,0,16,0" />
+                            <Grid x:Name="TrayRow" Height="60" Padding="52,0,16,0" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="托盘图标" FontSize="14" />
+                                    <TextBlock Text="彩色 / 白色 / 黑色 / 跟随系统任务栏" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ComboBox x:Name="TrayIconBox" Grid.Column="1" Width="140"
+                                          VerticalAlignment="Center"
+                                          SelectionChanged="TrayIcon_Changed" />
+                            </Grid>
+                            <Rectangle x:Name="DivTray" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                       Margin="52,0,16,0" />
+                            <Grid x:Name="MenuIconRow" Height="60" Padding="52,0,16,0" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="快捷菜单" FontSize="14" />
+                                    <TextBlock Text="彩色 / 白色 / 黑色 / 跟随系统菜单" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ComboBox x:Name="MenuIconBox" Grid.Column="1" Width="140"
+                                          VerticalAlignment="Center"
+                                          SelectionChanged="MenuIcon_Changed" />
+                            </Grid>
+                            <Rectangle x:Name="DivMenuIcon" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                       Margin="52,0,16,0" />
+                            <Grid x:Name="PickRow" Height="60" Padding="52,0,16,0" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="取色器主题" FontSize="14" />
+                                    <TextBlock x:Name="PickDesc" Text="取色器等独立窗口用的主题，可与主窗口不同" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ComboBox x:Name="PickerBox" Grid.Column="1" Width="140"
+                                          VerticalAlignment="Center"
+                                          SelectionChanged="Picker_Changed" />
+                            </Grid>
+                            <Rectangle x:Name="Div2" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                       Margin="52,0,16,0" />
+                            <Grid x:Name="TopRow" Height="60" Padding="52,0,16,0" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="取色器置顶" FontSize="14" />
+                                    <TextBlock x:Name="TopDesc" Text="取色器窗口始终浮在其他窗口上方" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="PickerTopSwitch" Grid.Column="1"
+                                              MinWidth="0" Padding="0"
+                                              OnContent="" OffContent=""
+                                              Toggled="PickerTop_Toggled" />
+                            </Grid>
+                            <Rectangle x:Name="Div3" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                       Margin="52,0,16,0" />
+                            <Grid x:Name="ResetRow" Height="60" Padding="52,0,16,0" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="恢复默认外观" FontSize="14" />
+                                    <TextBlock x:Name="ResetDesc" Text="把主题、取色器、材质等外观设置全部还原" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button x:Name="ResetButton" Grid.Column="1"
+                                        VerticalAlignment="Center"
+                                        Click="ResetAppearance_Click">重置</Button>
+                            </Grid>
+                            <Rectangle x:Name="Div4" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                       Margin="52,0,16,0" />
+                            <TextBlock x:Name="ThemeHint" Padding="52,8,16,12" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                                       Text="主题改动写入 settings.txt，重启后保留；主窗口立即生效，取色器若开着会自动跟上。" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- 卡片二：窗口材质 -->
+                <Border CornerRadius="8"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1">
+                    <StackPanel>
+                        <Button HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                Padding="0" Click="ToggleMaterialCard">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <ContentPresenter />
+                                </ControlTemplate>
+                            </Button.Template>
+                            <Grid x:Name="MaterialHeader" Height="60" Padding="16,0" ColumnSpacing="12" Background="Transparent">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <Image x:Name="MaterialIcon" Width="24" Height="24" />
+                                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="窗口材质" FontSize="14" FontWeight="SemiBold" />
+                                    <TextBlock x:Name="MaterialSub" Text="云母 / 亚克力 / 纯色" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <ComboBox x:Name="MaterialBox" Grid.Column="2" Width="160"
+                                          VerticalAlignment="Center"
+                                          SelectionChanged="Material_Changed" />
+                                <FontIcon x:Name="MaterialChevron" Grid.Column="3" FontSize="12"
+                                          Glyph="&#xE76C;" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            </Grid>
+                        </Button>
+
+                        <!-- 展开区 -->
+                        <StackPanel x:Name="MaterialDetails" Visibility="Collapsed">
+                            <Rectangle x:Name="Div5" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                       Margin="52,0,16,0" />
+                            <Grid x:Name="OpRow" Height="60" Padding="52,0,16,0" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="纯色不透明度" FontSize="14" />
+                                    <TextBlock x:Name="OpDesc" Text="仅纯色材质生效，0% 时窗口完全透明" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                                            VerticalAlignment="Center">
+                                    <Slider x:Name="SolidOpacitySlider" Width="160" MinWidth="160"
+                                            Minimum="0" Maximum="100" StepFrequency="1"
+                                            ValueChanged="SolidOpacity_Changed" />
+                                    <TextBlock x:Name="SolidOpacityText" Width="42" FontSize="12"
+                                               VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </Grid>
+                            <Rectangle x:Name="Div6" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                       Margin="52,0,16,0" />
+                            <Grid x:Name="ScrimRow" Height="60" Padding="52,0,16,0" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="深色亚克力加深" FontSize="14" />
+                                    <TextBlock x:Name="ScrimDesc" Text="深色模式下给轻薄亚克力垫一层暗色底，避免界面发白" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="DarkScrimSwitch" Grid.Column="1"
+                                              MinWidth="0" Padding="0"
+                                              OnContent="" OffContent=""
+                                              Toggled="DarkScrim_Toggled" />
+                            </Grid>
+                            <Rectangle x:Name="Div7" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                       Margin="52,0,16,0" />
+                            <Grid x:Name="DenRow" Height="60" Padding="52,0,16,0" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="材质浓度" FontSize="14" />
+                                    <TextBlock x:Name="DenDesc" Text="往材质上叠一层深/浅色底，0% 跟随系统默认，越调越实" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                                            VerticalAlignment="Center">
+                                    <Slider x:Name="MaterialDensitySlider" Width="160" MinWidth="160"
+                                            Minimum="0" Maximum="100" StepFrequency="1"
+                                            ValueChanged="MaterialDensity_Changed" />
+                                    <TextBlock x:Name="MaterialDensityText" Width="42" FontSize="12"
+                                               VerticalAlignment="Center"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                </StackPanel>
+                            </Grid>
+                            <Rectangle x:Name="Div8" Height="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}"
+                                       Margin="52,0,16,0" />
+                            <Grid x:Name="FadeRow" Height="60" Padding="52,0,16,0" ColumnSpacing="12">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                    <TextBlock Text="非活动变淡" FontSize="14" />
+                                    <TextBlock x:Name="FadeDesc" Text="窗口未激活时材质自动变淡，和系统窗口行为一致" FontSize="12"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               TextWrapping="Wrap" />
+                                </StackPanel>
+                                <ToggleSwitch x:Name="InactiveFadeSwitch" Grid.Column="1"
+                                              MinWidth="0" Padding="0"
+                                              OnContent="" OffContent=""
+                                              Toggled="InactiveFade_Toggled" />
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <TextBlock FontSize="12" Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                           TextWrapping="Wrap"
+                           Text="主题与材质写入 settings.txt，重启后保留。" />
+            </StackPanel>
+        </ScrollViewer>
+
+    </Grid>
+</Page>

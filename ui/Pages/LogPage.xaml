@@ -1,0 +1,232 @@
+<Page
+    x:Class="FolderMarker.WinUI3.Pages.LogPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:FolderMarker.WinUI3.Pages"
+    Loaded="Page_Loaded">
+
+    <Page.Resources>
+        <!-- 普通行：左侧留一条 2px 的位，异常行在同一位置放红杠，两种行的时间列才能对齐 -->
+        <DataTemplate x:Key="LogRowTemplate">
+            <Grid Padding="0,3" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2" />
+                    <ColumnDefinition Width="84" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Width="2" CornerRadius="1" Background="Transparent" />
+                <TextBlock Grid.Column="1" Text="{Binding Time}" FontFamily="Consolas" FontSize="11.5"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                           VerticalAlignment="Top" Margin="0,1,0,0" />
+                <TextBlock Grid.Column="2" Text="{Binding Message}" FontFamily="Consolas" FontSize="12"
+                           TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- 菜单注册日志：时间戳带日期（2026-11-25 10:53:27），列宽 138 才不会挤压消息 -->
+        <DataTemplate x:Key="LogDatedTemplate">
+            <Grid Padding="0,3" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2" />
+                    <ColumnDefinition Width="138" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Width="2" CornerRadius="1" Background="Transparent" />
+                <TextBlock Grid.Column="1" Text="{Binding Time}" FontFamily="Consolas" FontSize="11.5"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                           VerticalAlignment="Top" Margin="0,1,0,0" />
+                <TextBlock Grid.Column="2" Text="{Binding Message}" FontFamily="Consolas" FontSize="12"
+                           TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- 异常行：左边一条红杠 + 整行转成警示色，扫一眼就能定位 -->
+        <DataTemplate x:Key="LogErrorTemplate">
+            <Grid Padding="0,3" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2" />
+                    <ColumnDefinition Width="84" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Width="2" CornerRadius="1" Margin="0,1"
+                        Background="{ThemeResource SystemFillColorCriticalBrush}" />
+                <TextBlock Grid.Column="1" Text="{Binding Time}" FontFamily="Consolas" FontSize="11.5"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                           VerticalAlignment="Top" Margin="0,1,0,0" />
+                <TextBlock Grid.Column="2" Text="{Binding Message}" FontFamily="Consolas" FontSize="12"
+                           TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                           Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+            </Grid>
+        </DataTemplate>
+
+        <DataTemplate x:Key="LogDatedErrorTemplate">
+            <Grid Padding="0,3" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2" />
+                    <ColumnDefinition Width="138" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <Border Grid.Column="0" Width="2" CornerRadius="1" Margin="0,1"
+                        Background="{ThemeResource SystemFillColorCriticalBrush}" />
+                <TextBlock Grid.Column="1" Text="{Binding Time}" FontFamily="Consolas" FontSize="11.5"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                           VerticalAlignment="Top" Margin="0,1,0,0" />
+                <TextBlock Grid.Column="2" Text="{Binding Message}" FontFamily="Consolas" FontSize="12"
+                           TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                           Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+            </Grid>
+        </DataTemplate>
+
+        <!-- 段落标题：一条浅色横带，标题和时间列左对齐 -->
+        <DataTemplate x:Key="LogSectionTemplate">
+            <Border Background="{ThemeResource SubtleFillColorSecondaryBrush}" CornerRadius="4"
+                    Margin="0,14,0,6" Padding="18,4">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding Message}" FontSize="11.5" FontWeight="SemiBold"
+                               CharacterSpacing="60"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding Meta}" FontSize="11"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}"
+                               VerticalAlignment="Center" />
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+
+        <local:LogTemplateSelector x:Key="LogSelector"
+                                   Normal="{StaticResource LogRowTemplate}"
+                                   Dated="{StaticResource LogDatedTemplate}"
+                                   Error="{StaticResource LogErrorTemplate}"
+                                   DatedError="{StaticResource LogDatedErrorTemplate}"
+                                   Section="{StaticResource LogSectionTemplate}" />
+    </Page.Resources>
+
+    <Grid Padding="24,16,24,20" RowSpacing="12">
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup>
+                <!-- ≥720：工具条一行 -->
+                <VisualState x:Name="Wide">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="720" />
+                    </VisualState.StateTriggers>
+                </VisualState>
+                <!-- 窄窗：搜索独占一行，筛选和动作按钮换到第二行 -->
+                <VisualState x:Name="Narrow">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="0" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="ToolRow.(Grid.Row)" Value="1" />
+                        <Setter Target="ToolRow.(Grid.Column)" Value="0" />
+                        <Setter Target="ToolRow.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="PageTitle.FontSize" Value="22" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题 -->
+        <StackPanel Grid.Row="0" Spacing="2">
+            <TextBlock x:Name="PageTitle" Text="日志" FontSize="26" FontWeight="SemiBold" />
+            <TextBlock Text="守护进程与图标刷新的最近记录（新的在最下面）" FontSize="12"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+
+        <!-- 工具条 -->
+        <Grid Grid.Row="1" ColumnSpacing="8" RowSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="120" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <AutoSuggestBox x:Name="SearchBox" Grid.Row="0" Grid.Column="0"
+                            PlaceholderText="筛选关键字（如 失败 / 路径 / 时间）" QueryIcon="Find"
+                            TextChanged="Search_Changed" />
+
+            <StackPanel x:Name="ToolRow" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                <ComboBox x:Name="SourceBox" Width="118" SelectionChanged="Source_Changed" />
+
+                <ToggleButton x:Name="ErrorToggle" Click="Error_Toggled" Padding="10,5">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE7BA;" FontSize="12" />
+                        <TextBlock Text="只看异常" FontSize="12" />
+                    </StackPanel>
+                </ToggleButton>
+
+                <Button Click="Refresh_Click" Padding="9,5" ToolTipService.ToolTip="重新读取日志文件">
+                    <FontIcon Glyph="&#xE72C;" FontSize="13" />
+                </Button>
+
+                <Button x:Name="CopyBtn" Click="Copy_Click" Padding="9,5" ToolTipService.ToolTip="复制当前筛选结果">
+                    <FontIcon Glyph="&#xE8C8;" FontSize="13" />
+                </Button>
+
+                <Button Click="OpenFile_Click" Padding="9,5" ToolTipService.ToolTip="用记事本打开 refresh.log">
+                    <FontIcon Glyph="&#xE8E5;" FontSize="13" />
+                </Button>
+            </StackPanel>
+        </Grid>
+
+        <!-- 日志卡片 -->
+        <Border Grid.Row="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                CornerRadius="8">
+            <Grid>
+                <ListView x:Name="LogList" SelectionMode="None" IsItemClickEnabled="False"
+                          ItemTemplateSelector="{StaticResource LogSelector}"
+                          Background="Transparent" BorderThickness="0" Padding="6,4,6,8">
+                    <ListView.ItemContainerStyle>
+                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                            <!-- 日志行很矮，默认 40 的最小高度会把行距撑开 -->
+                            <Setter Property="MinHeight" Value="0" />
+                            <Setter Property="Padding" Value="12,1" />
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                </ListView>
+
+                <!-- 空状态 -->
+                <StackPanel x:Name="EmptyPanel" VerticalAlignment="Center" HorizontalAlignment="Center"
+                            Spacing="8" Visibility="Collapsed">
+                    <FontIcon Glyph="&#xE8A5;" FontSize="28"
+                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <TextBlock x:Name="EmptyTitle" Text="暂无日志" FontSize="14" HorizontalAlignment="Center" />
+                    <TextBlock x:Name="EmptyHint" Text="守护进程跑起来后，记录会出现在这里"
+                               FontSize="12" HorizontalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 底栏 -->
+        <Grid Grid.Row="3" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <TextBlock x:Name="CountText" Text="共 0 行" FontSize="12"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <Border x:Name="ErrorBadge" CornerRadius="9" Padding="8,1" Visibility="Collapsed"
+                        Background="{ThemeResource ControlFillColorDefaultBrush}">
+                    <TextBlock x:Name="ErrorBadgeText" Text="异常 0" FontSize="11"
+                               Foreground="{ThemeResource SystemFillColorCriticalBrush}" />
+                </Border>
+            </StackPanel>
+
+            <Button x:Name="JumpBtn" Grid.Column="1" Content="跳到最新" Click="Jump_Click"
+                    Background="Transparent" BorderThickness="0" FontSize="12" />
+        </Grid>
+    </Grid>
+</Page>

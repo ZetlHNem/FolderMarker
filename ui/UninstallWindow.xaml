@@ -1,0 +1,125 @@
+<Window
+    x:Class="FolderMarker.WinUI3.UninstallWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="卸载 文件夹标记">
+
+    <Grid x:Name="RootGrid">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Grid x:Name="AppTitleBar" Grid.Row="0" Style="{StaticResource WindowTitleBarStyle}">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Image x:Name="BarIcon" Style="{StaticResource WindowTitleIconStyle}" />
+                <TextBlock Text="文件夹标记 卸载程序" Style="{StaticResource WindowTitleTextStyle}" />
+            </StackPanel>
+        </Grid>
+
+        <Grid Grid.Row="1" Padding="28,4,28,0">
+
+            <!-- 确认页 -->
+            <Grid x:Name="ConfirmPanel">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+
+                <Grid Grid.Row="0" ColumnSpacing="16">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Image x:Name="HeroIcon" Width="48" Height="48" VerticalAlignment="Top" />
+                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                        <TextBlock Text="卸载 文件夹标记" FontSize="22" FontWeight="SemiBold" />
+                        <TextBlock x:Name="VersionText" Text="版本 3.0.0" FontSize="12.5"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </Grid>
+
+                <TextBlock Grid.Row="1" Margin="0,16,0,0" FontSize="13" TextWrapping="Wrap"
+                           LineHeight="21"
+                           Text="卸载会做这些事，做完之后文件夹都恢复成标记之前的样子：" />
+
+                <Border Grid.Row="2" Margin="0,12,0,0" Padding="16,14"
+                        CornerRadius="8"
+                        Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                    <StackPanel Spacing="9">
+                        <TextBlock Text="· 移除右键菜单（经典菜单和新版菜单）" FontSize="12.5" TextWrapping="Wrap" />
+                        <TextBlock Text="· 停止后台守护与托盘，取消开机自启" FontSize="12.5" TextWrapping="Wrap" />
+                        <TextBlock Text="· 还原所有已标记文件夹的图标——共享盘上的也会一起还原"
+                                   FontSize="12.5" TextWrapping="Wrap" />
+                        <TextBlock Text="· 删除本机的图标缓存、设置和标记清单" FontSize="12.5" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Grid.Row="3" Margin="0,14,0,0" FontSize="12" TextWrapping="Wrap"
+                           VerticalAlignment="Top"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Text="文件夹里的文件不会被删除。重新安装后需要重新标记文件夹、重新绑定共享盘。" />
+            </Grid>
+
+            <!-- 进度页 -->
+            <Grid x:Name="ProgressPanel" Visibility="Collapsed">
+                <StackPanel VerticalAlignment="Center" Spacing="16" MaxWidth="420">
+                    <ProgressRing IsActive="True" Width="42" Height="42" />
+                    <StackPanel Spacing="6">
+                        <TextBlock x:Name="ProgressTitle" Text="正在卸载…" FontSize="18"
+                                   FontWeight="SemiBold" HorizontalAlignment="Center" />
+                        <TextBlock x:Name="ProgressStep" Text="正在准备…" FontSize="13"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock x:Name="ProgressDetail" Text="" FontSize="11.5"
+                                   HorizontalAlignment="Center"
+                                   Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    </StackPanel>
+                    <ProgressBar x:Name="Bar" Minimum="0" Maximum="100" Height="3" CornerRadius="2" />
+                </StackPanel>
+            </Grid>
+
+            <!-- 完成页 -->
+            <Grid x:Name="DonePanel" Visibility="Collapsed">
+                <StackPanel VerticalAlignment="Center" Spacing="14" MaxWidth="440">
+                    <Border x:Name="DoneBadge" Width="56" Height="56" CornerRadius="28"
+                            Background="{ThemeResource AccentFillColorDefaultBrush}"
+                            HorizontalAlignment="Center">
+                        <FontIcon x:Name="DoneGlyph" Glyph="&#xE73E;" FontSize="24"
+                                  FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets"
+                                  Foreground="{ThemeResource TextOnAccentFillColorPrimaryBrush}" />
+                    </Border>
+                    <TextBlock x:Name="DoneTitle" Text="卸载完成" FontSize="20" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" />
+                    <TextBlock x:Name="DoneText" FontSize="13" TextWrapping="Wrap"
+                               HorizontalAlignment="Center" TextAlignment="Center" LineHeight="21"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <Grid Grid.Row="2" x:Name="Footer">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="1" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Border Height="1" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+
+            <Grid Grid.Row="1" Padding="24,16,24,20">
+                <TextBlock x:Name="FooterHint" FontSize="11.5" VerticalAlignment="Center"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+                    <Button x:Name="CancelBtn" Content="取消" MinWidth="88" Click="Cancel_Click" />
+                    <Button x:Name="PrimaryBtn" Content="卸载" MinWidth="96"
+                            Style="{StaticResource AccentButtonStyle}" Click="Primary_Click" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Grid>
+</Window>

@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="System.Drawing.Common" Version="8.0.*" />
+    <Compile Include="../../../src/core/ShellIndex.cs" Link="Core/ShellIndex.cs" />
+    <Compile Include="../../../src/core/NativePreviewCache.cs" Link="Core/NativePreviewCache.cs" />
+  </ItemGroup>
+</Project>

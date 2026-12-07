@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <NuGetAudit>false</NuGetAudit>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../Services/IconStylePolicy.cs" Link="Services/IconStylePolicy.cs" />
+    <Compile Include="../../../Services/MenuIconRegistry.cs" Link="Services/MenuIconRegistry.cs" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,239 @@
+<Page
+    x:Class="FolderMarker.WinUI3.Pages.MarksPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Page.Resources>
+        <!-- 抽屉组头：箭头 + 文件夹 + 完整目录 + 条目数 -->
+        <DataTemplate x:Key="GroupHeaderTemplate">
+            <Button Click="GroupHeader_Click"
+                    HorizontalAlignment="Stretch"
+                    HorizontalContentAlignment="Left"
+                    Background="Transparent"
+                    BorderThickness="0"
+                    Padding="8,4"
+                    Margin="0,6,0,2">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <FontIcon Glyph="{Binding ChevronGlyph}" FontSize="10"
+                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <FontIcon Glyph="&#xE8B7;" FontSize="14"
+                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Text="{Binding Title}" FontSize="13" FontWeight="SemiBold"
+                               TextTrimming="CharacterEllipsis" MaxWidth="560" VerticalAlignment="Center" />
+                    <Border Background="{ThemeResource ControlFillColorDefaultBrush}"
+                            CornerRadius="9" Padding="8,2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding CountText}" FontSize="11"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </Border>
+                </StackPanel>
+            </Button>
+        </DataTemplate>
+
+        <!-- 行：文件夹名 / 颜色 / 缓存 / 目录 -->
+        <DataTemplate x:Key="RowTemplate">
+            <Grid Height="{Binding RowHeight}" Padding="0,0,12,0" ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="40" />
+                    <ColumnDefinition Width="*" MinWidth="100" />
+                    <ColumnDefinition Width="110" />
+                    <ColumnDefinition Width="90" />
+                    <ColumnDefinition Width="55" />
+                </Grid.ColumnDefinitions>
+                <CheckBox x:Name="RowCheckBox" Grid.Column="0" MinWidth="0" Padding="0"
+                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                          AutomationProperties.Name="{Binding Name}"
+                          Loaded="RowCheckBox_Loaded"
+                          Checked="RowCheckBox_Changed" Unchecked="RowCheckBox_Changed">
+                    <CheckBox.Resources>
+                        <!-- A recycled AnimatedIcon can retain its fallback glyph while off. -->
+                        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundUnchecked" Color="Transparent" />
+                        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundUncheckedPointerOver" Color="Transparent" />
+                        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundUncheckedPressed" Color="Transparent" />
+                        <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundUncheckedDisabled" Color="Transparent" />
+                    </CheckBox.Resources>
+                </CheckBox>
+                <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="13"
+                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                    <Ellipse Width="10" Height="10" Fill="{Binding DotBrush}" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding ColorTitle}" FontSize="13"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <TextBlock Grid.Column="3" Text="{Binding CacheText}" FontSize="13"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="4" Text="{Binding DirText}" FontSize="13"
+                           Foreground="{ThemeResource TextFillColorTertiaryBrush}" VerticalAlignment="Center" />
+            </Grid>
+        </DataTemplate>
+
+    </Page.Resources>
+
+    <Grid Padding="24,16,24,20" RowSpacing="12">
+        <VisualStateManager.VisualStateGroups>
+            <VisualStateGroup>
+                <!-- ≥700：工具条单行 -->
+                <VisualState x:Name="Wide">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="700" />
+                    </VisualState.StateTriggers>
+                </VisualState>
+                <!-- <700：搜索独占一行，筛选/动作按钮换到第二行（600 最小宽下不溢出） -->
+                <VisualState x:Name="Narrow">
+                    <VisualState.StateTriggers>
+                        <AdaptiveTrigger MinWindowWidth="0" />
+                    </VisualState.StateTriggers>
+                    <VisualState.Setters>
+                        <Setter Target="FilterRow.(Grid.Row)" Value="1" />
+                        <Setter Target="FilterRow.(Grid.Column)" Value="0" />
+                        <Setter Target="FilterRow.(Grid.ColumnSpan)" Value="2" />
+                        <Setter Target="PageTitle.FontSize" Value="22" />
+                    </VisualState.Setters>
+                </VisualState>
+            </VisualStateGroup>
+        </VisualStateManager.VisualStateGroups>
+
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- 标题 -->
+        <StackPanel Grid.Row="0" Spacing="2">
+            <TextBlock x:Name="PageTitle" Text="标记清单" FontSize="26" FontWeight="SemiBold" />
+            <TextBlock Text="右键任意文件夹 → 文件夹标记 → 选一个颜色，图标立即变色"
+                       FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+        </StackPanel>
+
+        <!-- 工具条：窄窗（<700）时筛选/按钮换行到第二行 -->
+        <Grid Grid.Row="1" ColumnSpacing="8" RowSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" MinWidth="140" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <AutoSuggestBox x:Name="SearchBox" Grid.Row="0" Grid.Column="0" PlaceholderText="搜索文件夹" QueryIcon="Find"
+                            TextChanged="Search_Changed" />
+            <StackPanel x:Name="FilterRow" Grid.Row="0" Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                <ComboBox x:Name="FilterBox" Width="120" SelectionChanged="Filter_Changed" />
+                <Button Content="撤销上次颜色" Click="Undo_Click" Background="Transparent" BorderThickness="0" />
+                <Button Content="全部重画" Click="RebuildAll_Click" Background="Transparent" BorderThickness="0" />
+                <Button x:Name="CleanBtn" Content="清理失效条目" Click="Clean_Click"
+                        Background="Transparent" BorderThickness="0" />
+            </StackPanel>
+        </Grid>
+
+        <!-- 清单卡片 -->
+        <Border Grid.Row="2" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                CornerRadius="8">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="40" />
+                    <RowDefinition Height="1" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Grid Padding="16,0" ColumnSpacing="12">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="110" />
+                        <ColumnDefinition Width="90" />
+                        <ColumnDefinition Width="55" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="文件夹" FontSize="12" VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Grid.Column="1" Text="颜色" FontSize="12" VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Grid.Column="2" Text="缓存图标" FontSize="12" VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <TextBlock Grid.Column="3" Text="目录" FontSize="12" VerticalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </Grid>
+                <Rectangle Grid.Row="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="16,0" />
+
+                <!-- Native single selection previews a row; checkboxes alone choose batch targets. -->
+                <ListView x:Name="MarkList" Grid.Row="2" SelectionMode="Single" IsItemClickEnabled="False"
+                          ItemTemplate="{StaticResource RowTemplate}"
+                          SelectionChanged="MarkList_SelectionChanged"
+                          DoubleTapped="MarkList_DoubleTapped">
+                    <ListView.Resources>
+                        <!-- Only the explicit batch checkbox may draw a selection checkmark. -->
+                        <x:Boolean x:Key="ListViewItemSelectionCheckMarkVisualEnabled">False</x:Boolean>
+                    </ListView.Resources>
+                    <!-- 展开/收起的高度动画由 ListRowAnimation 自己驱动（和抽屉同一套曲线），
+                         这里不开容器过渡，免得两套动画抢同一个 Opacity/位置。 -->
+                    <ListView.ItemContainerStyle>
+                        <!-- 默认样式带 40px 的 MinHeight：行内容压到 0 高时容器还是 40 高，
+                             展开动画开始前会先闪出一条带复选框的空行。行高统一交给模板里的
+                             RowHeight（44）决定，这里把 MinHeight 放开。 -->
+                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                            <Setter Property="MinHeight" Value="0" />
+                        </Style>
+                    </ListView.ItemContainerStyle>
+                    <ListView.GroupStyle>
+                        <GroupStyle HeaderTemplate="{StaticResource GroupHeaderTemplate}" />
+                    </ListView.GroupStyle>
+                </ListView>
+
+                <StackPanel x:Name="EmptyPanel" Grid.Row="2" VerticalAlignment="Center"
+                            HorizontalAlignment="Center" Spacing="8" Visibility="Collapsed">
+                    <FontIcon Glyph="&#xE838;" FontSize="30"
+                              Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                    <TextBlock Text="还没有标记任何文件夹" FontSize="15" HorizontalAlignment="Center" />
+                    <TextBlock Text="在资源管理器里右键文件夹 → 文件夹标记 → 选颜色"
+                               FontSize="12" HorizontalAlignment="Center"
+                               Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 详情条：选中一行时显示图标大图 + 可切换预览尺寸 -->
+        <Border x:Name="DetailPanel" Grid.Row="3" Visibility="Collapsed"
+                Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
+                CornerRadius="8" Padding="16,12">
+            <Grid ColumnSpacing="16">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Border x:Name="DetailIconBox" Width="64" Height="64" CornerRadius="4"
+                        Background="{ThemeResource SubtleFillColorSecondaryBrush}">
+                    <Image x:Name="DetailIcon" Stretch="Uniform" Margin="4" />
+                </Border>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+                    <TextBlock x:Name="DetailTitle" FontSize="13.5" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="DetailMeta" FontSize="12"
+                               Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+                <ComboBox x:Name="DetailSizeBox" Grid.Column="2" Width="110"
+                          VerticalAlignment="Center" SelectionChanged="DetailSize_Changed" />
+            </Grid>
+        </Border>
+
+        <!-- 底栏 -->
+        <Grid Grid.Row="4" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock x:Name="CountText" Text="共 0 个" FontSize="12" VerticalAlignment="Center"
+                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <StackPanel x:Name="ActionsRow" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                <Button Content="全选" Click="SelectAll_Click" Background="Transparent" BorderThickness="0" />
+                <Button Content="清除选择" Click="ClearSelection_Click" Background="Transparent" BorderThickness="0" />
+                <Button Content="刷新" Click="Refresh_Click" Background="Transparent" BorderThickness="0" />
+                <ComboBox x:Name="ColorBox" Width="104" VerticalAlignment="Center" />
+                <Button Content="应用到选中" Style="{StaticResource AccentButtonStyle}" Click="Apply_Click" />
+                <Button Content="清除标记" Click="RemoveMark_Click" Foreground="#C42B1C" />
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Page>

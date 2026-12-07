@@ -1,0 +1,75 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>FolderMarker.WinUI3</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- 应用图标：任务栏/开始菜单/资源管理器/托盘都从这里取（托盘走 ExtractIconEx 读 exe 资源） -->
+    <ApplicationIcon>icons\app.ico</ApplicationIcon>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <SelfContained>true</SelfContained>
+    <UseWinUI>true</UseWinUI>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <Nullable>disable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <!-- Product identity stays stable across versions; version is stored separately. -->
+    <AssemblyName>FolderMarker</AssemblyName>
+    <Version>3.0.0</Version>
+    <FileVersion>3.0.0.0</FileVersion>
+    <AssemblyVersion>3.0.0.0</AssemblyVersion>
+    <!-- 3.0 不编译 WPF UI 诊断代码（RunUi / uiprobe / WinUi 样式断言） -->
+    <DefineConstants>$(DefineConstants);FM_WINUI3;DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <NoWarn>$(NoWarn);CA1416</NoWarn>
+    <!-- 独立 .NET SDK 环境下跳过 VS 专属的 PRI 打包任务，resources.pri 由 tools/build.ps1 用 makepri 生成 -->
+    <AppxGeneratePriEnabled>false</AppxGeneratePriEnabled>
+    <AppxGeneratePrisForPortableLibrariesEnabled>false</AppxGeneratePrisForPortableLibrariesEnabled>
+    <AppxGetPackagePropertiesEnabled>false</AppxGetPackagePropertiesEnabled>
+    <IncludeProjectPriFile>false</IncludeProjectPriFile>
+    <DefaultItemExcludes>$(DefaultItemExcludes);tools\**;packaging\**;icons\**;dist\**;build\**;bin\**;obj\**;src\shell\**</DefaultItemExcludes>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <!-- 关掉 SDK 自动生成的 TargetFrameworkAttribute，避免与 WinUI 生成文件重复 -->
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.*" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.*" />
+    <PackageReference Include="System.Drawing.Common" Version="8.0.*" />
+  </ItemGroup>
+
+  <!-- XAML 页面靠默认 glob（WinUI 3 targets 处理）。tools\** 等已在 DefaultItemExcludes 排除 -->
+  <ItemGroup>
+    <None Include="packaging\**" />
+    <None Include="icons\**" />
+    <!-- 托盘与菜单运行时 ICO（含 H/L 和自定义图标）随 exe 输出。 -->
+    <None Update="icons\*.ico;icons\submenu\*.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <!-- 标题栏左上角要用 app-1024.png，必须跟 exe 一起输出到 icons\ 下 -->
+    <None Update="icons\app-1024.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <!-- Fluent UI System Icons Color 系列（与 DeskBox 同款），SVG 已渲染为 64px PNG -->
+    <None Update="icons\sidebar-fluent\*.png">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+  <!-- 语言目录瘦身：WinAppSDK 自带 90+ 个语言目录（每个两个 *.mui），
+       自包含发布时会原样搬到输出根目录，把安装目录铺得乱七八糟。
+       这里在「拷贝 WinAppSDK 负载」那一步就把除 zh-CN / zh-TW / en-US 之外的 *.mui 排除掉，
+       从源头上不生成，而不是生成完再删。
+       排除了也不影响功能：WinUI 控件文案回退到 en-US。 -->
+  <Target Name="FmTrimWinAppSdkLocales" BeforeTargets="AddMicrosoftWindowsAppSDKPayloadFiles">
+    <ItemGroup>
+      <MicrosoftWindowsAppSDKFilesExcluded Include="$(MicrosoftWindowsAppSDKMsixContent)\**\*.mui"
+          Exclude="$(MicrosoftWindowsAppSDKMsixContent)\zh-CN\**\*.mui;$(MicrosoftWindowsAppSDKMsixContent)\zh-TW\**\*.mui;$(MicrosoftWindowsAppSDKMsixContent)\en-US\**\*.mui;$(MicrosoftWindowsAppSDKMsixContent)\en-us\**\*.mui" />
+    </ItemGroup>
+  </Target>
+
+</Project>

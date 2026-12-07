@@ -1,0 +1,10 @@
+<Project>
+  <!-- Explicitly opt-in for a separate build/output directory, never part of normal builds. -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)WinUIProbe.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)MarksSelectionProbe.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)WindowTitleBarProbe.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)TrayMenuProbe.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)SetupCompletionProbe.cs" />
+  </ItemGroup>
+</Project>
