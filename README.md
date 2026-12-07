@@ -1,102 +1,148 @@
+<div align="center">
+
+<img src="docs/banner.png" alt="FolderMarker" width="100%">
+
 # 文件夹标记 · FolderMarker
 
-![FolderMarker banner](docs/banner.png)
+![version](https://img.shields.io/badge/version-3.0.0-blue)
+![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
+![.NET](https://img.shields.io/badge/.NET-8.0%20self--contained-512BD4)
+![ui](https://img.shields.io/badge/UI-WinUI%203-0078D4)
 
-**让文件夹，一眼有别。** 颜色标记、自定义图标、共享盘同步——一个为 Windows 资源管理器打造的文件夹管理助手。
+**让文件夹，一眼有别。** 给 Windows 文件夹加一个「文件夹标记」右键菜单，用 7 种颜色快速分类与识别，还支持自定义图标与共享盘同步，打造更清晰有序的工作空间。
 
-当前版本 `3.0.0`（WinUI 3 重写版），x64 自包含 .NET 8 应用。
+| 多种颜色 | 快速操作 | 右键菜单 | 现代界面 |
+|:---:|:---:|:---:|:---:|
+| 一键标记 | 高效管理 | 随时使用 | WinUI 3 |
 
----
+</div>
 
-## 功能
+## 亮点
 
-- **7 种预设颜色**：红 / 橙 / 黄 / 绿 / 蓝 / 紫 / 灰，右键即标
-- **自定义颜色**：取色面板、RGB 调节、HEX 输入、预设与最近颜色
-- **自定义图标**：支持 ICO / PNG / JPG，多选文件夹一次应用
-- **内容预览**：颜色图标可合成文件夹外壳与图片/视频内容预览
-- **还原**：清除标记、恢复上次颜色、一键清除全部标记
-- **共享盘同步**：通过共享 INI 在 NAS / SMB 目录间同步标记与自定义图标
-- **后台守护**：缓存恢复、内容变化检测、自动规则、副本清理
-- **管理窗口**：8 个页面，清单搜索、批量选择、单行预览、日志排查
-- **系统集成**：新版 / 经典右键菜单、托盘、开机启动、开始菜单快捷方式
-- **外观**：深浅主题、窗口材质、托盘与菜单图标三套样式（彩色 / 白色 / 黑色）
+- **原生观感**：基于系统原生文件夹图标换色，不是重绘替代品；渐变、阴影、标签页细节全保留
+- **即时生效**：点完不到半秒变色，已打开的窗口也会重绘；不弹窗、不闪命令行
+- **内容预览保留**：带照片/视频的文件夹只染外壳，缩略图预览原样保留
+- **颜色自由**：7 种预设色 + 取色面板 / RGB / HEX 自定义色，还能一键「恢复上次颜色」
+- **自定义图标**：ICO / PNG / JPG，多选文件夹一次应用，图标库按内容哈希独立保存
+- **自动跟随**：守护进程开机自启，内容变化自动重画；跨电脑 / 网络共享盘同步标记与图标
+- **管理台**：Win11 设置页风格界面，8 个页面，批量改色、搜索筛选、共享盘同步、日志一目了然
+- **图标样式**：托盘与菜单图标支持彩色 / 白色 / 黑色三套，外观页随时切换
 
-## 快速开始
-
-### 安装
+## 安装
 
 从 [Releases](https://github.com/ZetlHNem/FolderMarker/releases) 下载 `FolderMarker-setup-3.0.0.exe`，双击运行。
 
-- 仅当前用户安装，路径固定为 `%LOCALAPPDATA%\Programs\FolderMarker`
-- 正常安装无需管理员权限（`asInvoker`）
-- 默认不创建桌面快捷方式
+- 仅当前用户安装，路径固定为 `%LOCALAPPDATA%\Programs\FolderMarker`，正常安装无需管理员权限
+- 数据目录为 `%LOCALAPPDATA%\FolderMarker`，升级覆盖安装会保留设置、标记清单和图标库
+- 卸载：安装目录下的 `Uninstall.exe`，或「设置 → 应用 → 已安装的应用」
 
-### 日常使用
+## 使用
 
-在资源管理器中右键文件夹：
+在资源管理器里**右键选中一个文件夹** → 第一层菜单「文件夹标记」→ 挑颜色（红/橙/黄/绿/蓝/紫/灰）、自定义颜色、自定义图标，或「清除标记」。
 
-- **颜色** → 选预设色 / 自定义颜色 / 恢复上次颜色
-- **自定义图标** → 选图片应用
-- **清除标记** → 恢复标记前的图标
-- **管理** → 打开管理窗口
+点完不到半秒生效，已打开的窗口也会重绘，不弹窗、不闪命令行。
 
-Windows 11 新版菜单由原生扩展提供；经典菜单在「显示更多选项」中。
+右键 →「文件夹标记 → 管理…」打开管理台：**常规、标记清单、守护进程、共享盘同步、日志、外观、设置、关于**。清单支持搜索、筛选、批量改色、单行预览、拖入即标；行预览与批量勾选是两套独立状态。
 
-## 文档
+文件夹的「修改日期」最多被挪动 2~4 秒（资源管理器只显示到分钟，看不出来）——这是让缩略图缓存失效、立刻换色的必要手段。
 
-| 文档 | 内容 |
-| --- | --- |
-| [功能与逻辑说明](docs/功能与逻辑说明.md) | 功能、使用、运行逻辑、数据格式、权限、验证结果与已知边界（以当前代码为准） |
-| [项目目录说明](docs/项目目录说明.md) | 各目录 / 源码 / 关键文件的用途，从哪里开始找 |
-| [自定义图标](docs/custom-icons.md) | 导入、格式限制、应用与恢复 |
-| [嵌入图标同步](docs/embedded-icon-sync.md) | 共享盘 INI 嵌入载荷、编码、压缩与校验 |
-| [README-3.0.md](README-3.0.md) | 迁移过程与历史修复记录（早期状态不代表当前实现） |
+## 命令行
 
-旧版 WPF 2.4.9 保留在 [`legacy/2.4.9-wpf`](../../tree/legacy/2.4.9-wpf) 分支（已移除在线更新功能）。
+程序在 `%LOCALAPPDATA%\Programs\FolderMarker\FolderMarker.exe`，支持命令调用：
 
-## 目录结构
+| 命令 | 作用 |
+|---|---|
+| `set <颜色> "<文件夹>"` | 标记/换色，颜色：`red orange yellow green blue purple gray` |
+| `set c3a7bd0 "<文件夹>"` | 自定义颜色（`c` + 6 位 RGB） |
+| `clear none "<文件夹>"` | 清除标记，还原属性/时间戳/原有图标 |
+| `undo` | 恢复上次颜色 |
+| `pick none "<文件夹>"` | 打开取色器 |
+| `refresh none` / `refresh none force` | 巡检一次 / 强制全部重画 |
+| `import "<共享盘根>"` | 导入别的电脑标好的文件夹并生成本机缓存 |
+| `watch` | 启动守护进程（内容变化检测、缓存维护） |
+| `tray` | 常驻托盘（快速入口、暂停/恢复巡检、退出） |
+| `selftest` | 回归自检 |
+| `update` / `update install` | 检查 / 下载并安装新版本 |
 
-```text
+管理程序另有 `setup`、`uninstall`、`boot`、`show`、`ui` 等入口。完整参数与行为见 [功能与逻辑说明](docs/功能与逻辑说明.md#17-命令行入口)。
+
+## 构建
+
+clone 后只需一个脚本，全自动：
+
+```powershell
+git clone https://github.com/ZetlHNem/FolderMarker.git
+cd FolderMarker
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build_all.ps1
+```
+
+`build_all.ps1` 会自动完成：
+
+1. 编译 WinUI 3 主程序与独立卸载入口 `Uninstall.exe`
+2. 整理运行资源，裁剪多余语言目录
+3. 编译原生 COM DLL（`FolderMarker.Shell.dll`）、打包并签名 `dist\FolderMarkerShell.msix`
+4. 检测到 Inno Setup 7 时，自动打 `dist\FolderMarker-setup-3.0.0.exe`；没装则跳过安装包，其余照常完成
+
+**前置条件**：Windows + .NET 8 SDK（项目自带 `tools\dotnet`）、zig（`tools\zig`）、Windows SDK 构建工具（`tools\sdktools`）。Inno Setup 7 只影响最后的安装包步骤。
+
+手动分步：
+
+```powershell
+.\tools\build.ps1           # 只编译主程序
+.\tools\build-shell.ps1     # 只构建菜单扩展包
+.\tools\build-uninstaller.ps1  # 只编译卸载入口
+```
+
+自签名证书 `CN=FolderMarker` 对应的私钥 `build\FolderMarker.pfx` **绝不入版本库**。换证书后要同步更新 `FolderMarker.iss` 里 `RemoveShellExtension` 的指纹。
+
+## 项目结构
+
+```
 FolderMarker/
-├─ Services/     应用服务：设置接口、通知、图标处理、安装与卸载
-├─ src/          核心引擎、原生右键菜单扩展、原生卸载入口
-│  ├─ core/      标记 / 恢复 / 缓存 / 巡检 / 共享扫描 / 托盘
-│  ├─ shell/     原生菜单扩展（编译为 FolderMarker.Shell.dll）
-│  └─ uninstaller/  独立 Uninstall.exe
-├─ ui/           WinUI 窗口、管理页面、主题与动画
-├─ icons/        程序 / 托盘 / 菜单 / 侧栏图标与源素材
-├─ packaging/    菜单包清单、包图标、安装卡图片
-├─ tools/        编译工具、构建脚本、测试与设计辅助
-├─ docs/         功能、目录与专项说明
-├─ dist/         安装包与菜单扩展包（发布输出）
-└─ verify_shots/ 界面截图与设计验证记录
+├─ Services/       应用服务：设置接口、通知、图标处理、安装与卸载
+├─ src/
+│  ├─ core/        核心引擎：标记 / 恢复 / 缓存 / 巡检 / 共享扫描 / 托盘 / 命令
+│  ├─ shell/       右键菜单 COM 扩展（shell_native.c / shell.manifest）
+│  └─ uninstaller/ 独立 Uninstall.exe
+├─ ui/             WinUI 窗口、管理页面、主题与动画
+├─ icons/          程序 / 托盘 / 菜单 / 侧栏图标与源素材
+├─ packaging/      sparse 包清单 + 包图标 + 安装卡图片
+├─ tools/          编译工具、构建脚本、测试与设计辅助
+├─ docs/           功能、目录与专项说明
+├─ dist/           安装包与菜单扩展包（发布输出）
+└─ verify_shots/   界面截图与设计验证记录
 ```
 
 程序安装位置 `%LOCALAPPDATA%\Programs\FolderMarker`，用户数据位置 `%LOCALAPPDATA%\FolderMarker`，两者与源码目录分离。详见 [项目目录说明](docs/项目目录说明.md)。
 
-## 构建
+## 实现要点
 
-需要 Windows + .NET 8 SDK（项目自带 `tools/dotnet`）、zig（`tools/zig`）、Windows SDK 构建工具（`tools/sdktools`）。
+- **为什么不用自己写 desktop.ini**：实测直接写 ini 加各种通知 API 都不变色——资源管理器按文件夹缓存外观，连 F5 都不重读。只有 `SHGetSetFolderCustomSettings(FCSM_ICONFILE, FCS_FORCEWRITE)` 能强制刷新，这是唯一让已打开窗口立刻重绘的入口。
+- **图标不写进被标记的文件夹**：`desktop.ini` 指向 `%LOCALAPPDATA%\FolderMarker\cache\<hash>-<颜色>.ico`，每台电脑各自生成本机缓存，可跨电脑/网络共享盘同步。自定义图标另按完整 ICO 内容哈希存进 `imported-icons\` 图标库。
+- **自带图标/带内容预览的文件夹只染外壳**：从 `imageres.dll` 取壳做参照，逐像素分类壳与内容，只把壳的色相换成目标色；内容、卡片、位置全部来自 Windows 原图。抓不到原版缩略图时退回纯色 ico。
+- **不留痕迹**：标记前记下时间戳和属性写进 `[FolderMarkerState]`，清除时整份还原；用户原有的 `InfoTip` / `IconArea_Image` 保留。
+- **Win11 主菜单**：主菜单只加载带包身份的 `IExplorerCommand`，纯注册表写法一律被收进「显示更多选项」。所以用原生 COM + sparse MSIX 包，证书必须装进**本机**根存储。经典菜单由当前用户注册表提供，两者调用同一套业务入口。
+- **图标样式**：托盘样式运行时热切换；快捷菜单样式切换时更新全部注册表图标路径，原生扩展每次弹菜单读取样式设置，颜色圆点始终保持彩色。
+- **守护进程**：登录自启，开机强制全量重画一次，之后按设置间隔巡检；`FileSystemWatcher` 让本地盘内容变化快速更新（轮询兜底网络盘）。共享盘根按 `roots.txt` 定期扫描。
 
-```powershell
-# 完整构建：主程序 + 卸载入口 → 资源整理 → 菜单扩展与 MSIX 签名 → 安装包
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build_all.ps1
+## 已知限制
 
-# 只编译主程序
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build.ps1
+- 每个 Windows 用户都要装一次（程序在 `%LOCALAPPDATA%`，MSIX 是 per-user 注册）。
+- 共享盘跨机同时修改没有分布式锁或冲突合并，不是跨机事务。
+- 真实 SMB/NAS 双机同步、最新安装链路的无人值守流程仍需按 [验收清单](docs/功能与逻辑说明.md#22-备份与人工验收清单) 实测。
+- 内容预览是「第一个图片/视频」的缩略图快照，可能有延迟（可手动 `refresh none force`）。
+- 守护进程是登录自启的无窗口程序，任务管理器要在「详细信息」页找带 `watch` 命令行参数的 `FolderMarker.exe`。
+- 通知只在管理窗口进程内，不是跨进程或 Windows 通知中心。
+- 部分界面提示文字仍是历史版本遗留，现状以 [功能与逻辑说明](docs/功能与逻辑说明.md) 为准。
 
-# 只构建菜单扩展包
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\build-shell.ps1
-```
+旧版 WPF 2.4.9（已移除在线更新）保留在 [`legacy/2.4.9-wpf`](../../tree/legacy/2.4.9-wpf) 分支。
 
-产物：`dist/FolderMarker-setup-v3.0.0.exe`、`dist/FolderMarkerShell.msix`。构建本身不会安装或注册程序。
+## 第三方图标来源
 
-## 已知边界
-
-- 共享盘跨机同时修改没有分布式锁，不是跨机事务
-- 真实 SMB/NAS 双机同步、最新安装链路的无人值守流程仍需按 [验收清单](docs/功能与逻辑说明.md#22-备份与人工验收清单) 实测
-- 部分界面提示文字仍是历史版本遗留，现状以 [功能与逻辑说明](docs/功能与逻辑说明.md) 为准
+- `icons/src/artist_palette_color.svg`：基于 [Microsoft Fluent Emoji](https://github.com/microsoft/fluentui-emoji) 的 Artist Palette，MIT License，Copyright (c) Microsoft Corporation。
+- `icons/sidebar-fluent/`：Fluent 风格侧栏图标，保留 SVG 源文件。
+- 其余图标为本项目自绘或基于开源素材调整。
 
 ## 许可
 
-[MIT](LICENSE) © 2026 ZetlHNem
+本项目采用 [MIT License](LICENSE) © 2026 ZetlHNem。`tools\dotnet`、`tools\zig`、`tools\sdktools` 为第三方工具链，按其原许可分发，不入库、仅用于本地构建。
