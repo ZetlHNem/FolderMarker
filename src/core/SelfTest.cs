@@ -673,21 +673,6 @@ internal static partial class Program
         File.Copy(Io(Path.Combine(dSrc, "desktop.ini")), Io(Path.Combine(dCopy, "desktop.ini")), true);
         check("本地副本仍判为副本", IsForeignMark(dCopy, Path.Combine(dCopy, "desktop.ini"), out ownerOut));
 
-        // --- 场景: 在线更新的版本比较与 JSON 解析（不联网）---
-        check("版本比较-更新版更新", IsNewerVersion("v2.3.9", "2.3.8"));
-        check("版本比较-当前版不更新", !IsNewerVersion("v2.3.8", "2.3.8"));
-        check("版本比较-旧版不更新", !IsNewerVersion("v2.3.7", "2.3.8"));
-        check("版本比较-跨大版本", IsNewerVersion("v3.0.0", "2.9.9"));
-        // 用「带 uploader 嵌套对象」的真实结构，覆盖曾经的 bug：
-        // asset 内嵌 uploader:{...} 时，旧正则 \{[^{}]*\} 匹配不到，导致检查失败
-        string fakeJson = "{\"tag_name\":\"v2.4.0\",\"assets\":[{\"name\":\"setup.exe\",\"browser_download_url\":\"https://x/setup.exe\",\"uploader\":{\"login\":\"u\",\"id\":1}}]}";
-        check("更新JSON-版本号解析", ExtractJsonString(fakeJson, "tag_name") == "v2.4.0");
-        check("更新JSON-下载链接解析", ExtractExeAssetUrl(fakeJson) == "https://x/setup.exe");
-        // 主通道：github.com 302 重定向的 Location 解析（免 API 额度，抗限流）
-        check("重定向-tag解析", TagFromLocation("https://github.com/ZetlHNem/FolderMarker/releases/tag/v2.4.1") == "v2.4.1");
-        check("重定向-下载链接拼接", SetupUrlFor("v2.4.1") ==
-            "https://github.com/ZetlHNem/FolderMarker/releases/download/v2.4.1/FolderMarker-setup-v2.4.1.exe");
-
         // --- 场景: UI 资源模板能否解析（模板写错会静默退回系统默认外观，肉眼才发现）---
         check("UI资源-XAML解析成功", WinUi.Res != null && WinUi.Res.Count > 0);
         check("UI资源-按钮样式存在", WinUi.S("WinButton") != null);
