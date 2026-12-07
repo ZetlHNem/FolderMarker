@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="docs/banner.png" alt="FolderMarker" width="100%">
-
 # 文件夹标记 · FolderMarker
 
 ![version](https://img.shields.io/badge/version-3.0.0-blue)
@@ -16,6 +14,8 @@
 | 一键标记 | 高效管理 | 随时使用 | WinUI 3 |
 
 </div>
+
+<img src="docs/banner.png" alt="文件夹标记界面展示" width="100%">
 
 ## 亮点
 
