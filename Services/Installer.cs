@@ -697,7 +697,9 @@ namespace FolderMarker.WinUI3.Services
             string cer = Path.Combine(dir, "resources", "FolderMarker.cer");
             if (File.Exists(cer))
             {
-                // 用户级信任库就够 Add-AppxPackage 验签；机器级要提权，装成 per-user 没必要
+                // 先写用户级信任库：旧系统上 Add-AppxPackage -AllowUnsigned 可直接过。
+                // 新系统（24H2/26H2）上 AllowUnsigned 不可用，回退签名注册会撞 0x800B0109，
+                // 那时由下面的 ElevateMachineTrust 抬权补导入 LocalMachine。
                 Report(progress, "正在注册资源管理器菜单…", "证书", 91);
                 ExecSilent("certutil.exe", "-user -addstore -f root \"" + cer + "\"", 30000);
             }
@@ -709,9 +711,22 @@ namespace FolderMarker.WinUI3.Services
             string ps = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
             if (!File.Exists(ps)) ps = "powershell.exe";
 
-            int code = ExecSilent(ps,
-                "-NoProfile -ExecutionPolicy Bypass -File \"" + ps1 + "\" -MsixPath \"" + msix +
-                "\" -AppDir \"" + dir + "\"", 120000);
+            string args = "-NoProfile -ExecutionPolicy Bypass -File \"" + ps1 + "\" -MsixPath \"" + msix +
+                          "\" -AppDir \"" + dir + "\"";
+
+            int code = ExecSilent(ps, args, 120000);
+
+            // 退出码 3 = 0x800B0109，签名根证书不受信任。
+            // AppX 部署服务跑在 SYSTEM 上下文，不查 CurrentUser 存储，必须 LocalMachine。
+            if (code == 3 && File.Exists(cer))
+            {
+                Report(progress, "正在注册资源管理器菜单…", "需要管理员授权导入证书", 93);
+                if (ElevateMachineTrust(cer))
+                {
+                    Report(progress, "正在注册资源管理器菜单…", "重试注册", 94);
+                    code = ExecSilent(ps, args, 120000);
+                }
+            }
 
             if (code == 0)
             {
@@ -721,6 +736,40 @@ namespace FolderMarker.WinUI3.Services
                         k?.SetValue("ShellExtVer", ShellExtVer, RegistryValueKind.DWord);
                 }
                 catch { }
+            }
+        }
+
+        /// <summary>
+        /// UAC 抬权把证书导入 LocalMachine\TrustedPeople。
+        /// 返回 true 表示导入成功（用户点了「是」），false 表示被拒绝或失败。
+        /// </summary>
+        private static bool ElevateMachineTrust(string cer)
+        {
+            try
+            {
+                // 首次导入受信任根/受信任人可能出现证书确认框，属正常的系统安全提示。
+                var psi = new ProcessStartInfo("certutil.exe",
+                    "-addstore -f TrustedPeople \"" + cer + "\"")
+                {
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using (var p = Process.Start(psi))
+                {
+                    if (p == null) return false;
+                    if (!p.WaitForExit(60000))
+                    {
+                        try { p.Kill(); } catch { }
+                        return false;
+                    }
+                    return p.ExitCode == 0;
+                }
+            }
+            catch
+            {
+                // 用户拒绝 UAC（Win32Exception 1223）或其他失败：经典菜单仍可用，不阻断安装。
+                return false;
             }
         }
 

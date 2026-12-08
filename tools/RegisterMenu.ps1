@@ -32,7 +32,9 @@ function Get-MsixVersion($path) {
 
 function Get-PackageExternalPath([string]$PackageFullName) {
     if (-not ('FolderMarker.MenuPackagePaths' -as [type])) {
-        Add-Type -TypeDefinition @"
+        # Win32Exception lives in System.dll; PowerShell 5.1 的 Add-Type 默认不引用它，
+        # 不显式引用会编译失败，导致每次安装都走进「保守重新注册」分支。
+        Add-Type -ReferencedAssemblies 'System.dll' -TypeDefinition @"
 using System;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -117,6 +119,7 @@ try {
     }
 
     $added = $false
+    $needMachineTrust = $false
     try {
         Add-AppxPackage -Path $MsixPath -ExternalLocation $AppDir -AllowUnsigned -ErrorAction Stop
         $added = $true
@@ -128,11 +131,18 @@ try {
             $added = $true
             Log '签名注册成功（证书已受信任）'
         } catch {
-            Log ('签名注册失败: ' + $_.Exception.Message)
+            $msg = $_.Exception.Message
+            Log ('签名注册失败: ' + $msg)
+            # 0x800B0109：签名根证书不受信任。AppX 部署服务跑在 SYSTEM 上下文，
+            # 不查 CurrentUser 证书存储，必须导入 LocalMachine\TrustedPeople。
+            if ($msg -match '0x800B0109') { $needMachineTrust = $true }
         }
     }
 
-    if ($added) { exit 0 } else { exit 2 }
+    if ($added) { exit 0 }
+    # 退出码 3 = 需要把证书导入 LocalMachine（安装器据此 UAC 抬权后重试）
+    if ($needMachineTrust) { Log '需要 LocalMachine 证书信任（0x800B0109）'; exit 3 }
+    exit 2
 } catch {
     Log ('异常: ' + $_.Exception.Message)
     exit 2

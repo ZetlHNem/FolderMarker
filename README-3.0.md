@@ -10,7 +10,7 @@
 
 ```
 %LOCALAPPDATA%\Programs\FolderMarker\      ← 程序（卸载时整目录删除）
-├─ FolderMarker3.exe                      exe + .NET 8 / WinAppSDK 运行时（必须同目录）
+├─ FolderMarker.exe                       exe + .NET 8 / WinAppSDK 运行时（必须同目录）
 ├─ icons\                                 右键菜单用的 ico（menu.ico 为菜单专用图）
 ├─ resources\                             FolderMarker.cer / RegisterMenu.ps1
 ├─ Assets\                                sparse 包 flyout 头像
@@ -57,9 +57,9 @@
 ## 构建
 
 ```powershell
-cd FolderMarker3
+cd FolderMarker
 powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Clean
-# 输出：bin\x64\Release\net8.0-windows10.0.19041.0\FolderMarker3.exe
+# 输出：bin\x64\Release\net8.0-windows10.0.19041.0\FolderMarker.exe
 # 整个输出目录自带 .NET 8 运行时，可整体拷到别的机器运行
 ```
 
@@ -68,7 +68,7 @@ powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Clean
 ## 本机验证（需在无沙箱环境运行）
 
 ```powershell
-cd FolderMarker3
+cd FolderMarker
 powershell -ExecutionPolicy Bypass -File verify.ps1
 ```
 
@@ -77,7 +77,7 @@ powershell -ExecutionPolicy Bypass -File verify.ps1
 ## 构建状态（2026-11-23）
 
 已就绪的产物：
-- ✅ WinUI 3 主程序 `FolderMarker3.exe`（自带 .NET 8 运行时）
+- ✅ WinUI 3 主程序 `FolderMarker.exe`（自带 .NET 8 运行时）
 - ✅ 原生 shell 扩展 `build\FolderMarker.Shell.dll`（191 KB，zig 编译，已嵌入 MSIX 清单）
 - ✅ 签名 sparse 包 `dist\FolderMarkerShell.msix`（262 KB，复用 2.x 证书）
 - ✅ **安装包 `dist\FolderMarker-setup-v3.0.0.exe`（47.9 MB，Inno Setup 7，已编译通过）**
@@ -102,7 +102,7 @@ powershell -ExecutionPolicy Bypass -File verify.ps1
 3. **构建产物缺 icons**：只跑 build.ps1 不拷 icons 时 set 返回 rc=4
    - 修复：build_all.ps1 负责拷贝，最终安装包里 icons 齐全
 
-验证：`dotnet FolderMarker3.dll selftest` → **53 通过 / 0 失败**（2.x 的 57 项减去 4 项 WPF UI 断言）
+验证：`dotnet FolderMarker.dll selftest` → **53 通过 / 0 失败**（2.x 的 57 项减去 4 项 WPF UI 断言）
 
 ### 语言目录清理（19:59）
 - 安装目录原本铺了 80+ 个语言目录（`bg-BG`/`bn-IN`/…），每个 2 个 `.mui` 约 16KB，又乱又占空间
@@ -137,7 +137,8 @@ powershell -ExecutionPolicy Bypass -File verify.ps1
 - **验证**：UIA 定位按钮 + `mouse_event` 真实点击 → 4 秒后窗口 `HasExited=False`，`watch.pid` 换成新 PID，界面显示「守护进程正在运行 · PID xxxxx · 巡检间隔 60 秒」；`selftest` 仍 **53 通过 / 0 失败**
 - **同类问题自查**：事件日志里 `Exception Info: COMException (0x8001010E)` + 堆栈落在 `*.set_Text` / `set_IsEnabled` 就是这一类，都是「后台线程碰 XAML 控件」
 
-### 界面视觉对齐原生 WinUI 3 观感（23:56 重打包）
+### 界面视觉对齐 DeskBox 那类原生 WinUI 3 观感（23:56 重打包）
+用户拿 DeskBox 1.5.9 的截图问「同样是 WinUI 3 怎么感觉不一样」。差的是三处，不是版本：
 
 1. **标题栏**：原来用系统默认标题栏，顶部一条白/黑硬边，Mica 到那里就断了
    - 改 `ExtendsContentIntoTitleBar = true` + `SetTitleBar(AppTitleBar)`，自绘 48px 标题栏（应用图标 + 名称）；`AppWindow.TitleBar.PreferredHeightOption = Tall` 让系统按钮垂直居中；三个按钮背景 `Transparent`、前景按主题反色
@@ -147,11 +148,15 @@ powershell -ExecutionPolicy Bypass -File verify.ps1
 
 配套：
 - `tools/shoot_winui.ps1` 加 `-Screen` 开关 —— Mica 由 DWM 在窗口后面合成，**`PrintWindow` 抓不到**，只能 `CopyFromScreen`；顺带把 `GetWindowRect` 换成 `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`，否则截出来的图比真实窗口大一圈（含不可见调整边框）
-- 导航图标从 `SymbolIcon` 换成 `FontIcon`（Fluent 图标码位）
+- 导航图标从 `SymbolIcon` 换成 `FontIcon`（Fluent 图标码位），观感更接近 DeskBox
 - **`ToggleSwitch` 统一成纯开关**（无「开/关」文字、贴右对齐）：两个坑叠在一起 ——
   ① `OnContent`/`OffContent` 的默认值是**本地化字符串**（中文「开/关」），把属性删掉不是不显示，而是回退到默认值，必须显式写 `OnContent="" OffContent=""`；
   ② 默认样式带 `MinWidth=154`（原本给文字留的位置），文字清空后这 154px 变成右侧空白、开关浮在中间，要配 `MinWidth="0"` 才会贴紧卡片右边缘、与下拉框对齐
 - 深色主题实测：标题栏文字、三个系统按钮、导航文字均正常反色
+
+仍与 DeskBox 不同的两处（有意保留）：
+- 标题栏没放全局搜索框 —— 搜索在「标记清单」页内，`Ctrl+F` 已能直达
+- 导航图标是单色（跟随主题），DeskBox 是彩色品牌图标
 
 ### 应用图标重做（2026-11-24 00:25 重打包）
 
@@ -446,7 +451,7 @@ WinUI 3 的按钮跨进程 `InvokePattern.Invoke()` 会报 `0x80070002`（找不
 - [x] 本机跑 `selftest`：**53 通过 / 0 失败**
 - [x] 本机启动管理台，逐页截图检查 6 个页面渲染（`verify_shots\3.0-*.png`）
 - [ ] ~~安装包已打出~~ ✅，但**尚未安装测试**：双击 `dist\FolderMarker-setup-v3.0.0.exe` 装一次，确认右键菜单可用、管理台能开、文件夹能标色
-- [ ] **决定与 2.x 的关系**：3.0 沿用 2.x 的 CLSID 和 DLL 名（`FolderMarker.Shell.dll`），是"覆盖替换"策略。如果希望两者共存，需要换一套 CLSID 并调整 manifest/注册表/iss
+- [x] **决定与 2.x 的关系：覆盖替换**（2026-12-08 定案）。3.0 沿用 2.x 的 CLSID 和 DLL 名（`FolderMarker.Shell.dll`），装上即替换 2.x 的右键菜单，不支持两者共存。升级时保留用户数据目录（设置、标记清单、图标库、共享 INI）。
 - [x] 关于页版本号：csproj 加 `<Version>3.0.0</Version>`，FileVersion 显示 3.0.0.0
 
 ## 发布策略

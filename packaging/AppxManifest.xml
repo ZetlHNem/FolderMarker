@@ -10,6 +10,13 @@
     xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
     IgnorableNamespaces="uap uap10 desktop4 desktop5 com rescap">
 
+  <!-- 1.0.0.42：修复 Win11 24H2/26H2 上新版右键菜单不出现。
+         根因是证书只导入 CurrentUser\Root，AppX 部署服务（SYSTEM 上下文）不查用户存储，
+         AllowUnsigned 不可用时回退签名注册会撞 0x800B0109。
+         修复：RegisterMenu.ps1 识别该错误码返回退出码 3，安装器据此 UAC 抬权
+         把证书导入 LocalMachine\TrustedPeople 后重试。
+         同时：Add-Type 补 System.dll 引用（修复外部目录读取编译失败）、
+         MaxVersionTested 提到 99999 自适应未来版本。 -->
   <!-- 1.0.0.41：主程序统一命名 FolderMarker.exe，刷新菜单命令目标。 -->
   <!-- 1.0.0.40：彩色调色板按背景选 H/L，自定义图标使用专用 A 资源。 -->
   <!-- 1.0.0.39：修复经典菜单显式子项的进程内加载注册，并刷新 Explorer 命令枚举。 -->
@@ -55,7 +62,7 @@
        版本必须递增，RegisterMenu.ps1 靠版本号判断要不要重新注册。 -->
   <Identity Name="FolderMarkerShell"
             Publisher="CN=FolderMarker"
-            Version="1.0.0.41"
+            Version="1.0.0.42"
             ProcessorArchitecture="x64" />
 
   <Properties>
@@ -66,7 +73,11 @@
   </Properties>
 
   <Dependencies>
-    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.22621.0" />
+    <!-- MaxVersionTested 只影响运行时「点亮」行为（ReIndexing），不决定能否部署
+         （MinVersion 才是适用性判断）。设成足够高的值即可自适应未来的 Windows 版本，
+         代价是失去 ReIndexing 的新系统行为点亮 —— shell 扩展是纯 COM + sparse 包，不依赖它。
+         注意：版本号每段上限 65535（schema 约束），不能用 99999。 -->
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.65535.0" />
   </Dependencies>
 
   <Resources>
