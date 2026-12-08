@@ -18,7 +18,7 @@ internal static partial class Program
     // 现在统一到 settings.txt；settings.ini 只作为升级兜底读一次。
 
     /// <summary>程序版本号（与 FolderMarker.iss 的 MyAppVersion 保持一致）</summary>
-    private const string AppVersion = "3.0.0";
+    private const string AppVersion = "3.0.1";
 
     private static string SettingsPath()
     {
