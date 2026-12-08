@@ -137,8 +137,7 @@ powershell -ExecutionPolicy Bypass -File verify.ps1
 - **验证**：UIA 定位按钮 + `mouse_event` 真实点击 → 4 秒后窗口 `HasExited=False`，`watch.pid` 换成新 PID，界面显示「守护进程正在运行 · PID xxxxx · 巡检间隔 60 秒」；`selftest` 仍 **53 通过 / 0 失败**
 - **同类问题自查**：事件日志里 `Exception Info: COMException (0x8001010E)` + 堆栈落在 `*.set_Text` / `set_IsEnabled` 就是这一类，都是「后台线程碰 XAML 控件」
 
-### 界面视觉对齐 DeskBox 那类原生 WinUI 3 观感（23:56 重打包）
-用户拿 DeskBox 1.5.9 的截图问「同样是 WinUI 3 怎么感觉不一样」。差的是三处，不是版本：
+### 界面视觉对齐原生 WinUI 3 观感（23:56 重打包）
 
 1. **标题栏**：原来用系统默认标题栏，顶部一条白/黑硬边，Mica 到那里就断了
    - 改 `ExtendsContentIntoTitleBar = true` + `SetTitleBar(AppTitleBar)`，自绘 48px 标题栏（应用图标 + 名称）；`AppWindow.TitleBar.PreferredHeightOption = Tall` 让系统按钮垂直居中；三个按钮背景 `Transparent`、前景按主题反色
@@ -148,15 +147,11 @@ powershell -ExecutionPolicy Bypass -File verify.ps1
 
 配套：
 - `tools/shoot_winui.ps1` 加 `-Screen` 开关 —— Mica 由 DWM 在窗口后面合成，**`PrintWindow` 抓不到**，只能 `CopyFromScreen`；顺带把 `GetWindowRect` 换成 `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`，否则截出来的图比真实窗口大一圈（含不可见调整边框）
-- 导航图标从 `SymbolIcon` 换成 `FontIcon`（Fluent 图标码位），观感更接近 DeskBox
+- 导航图标从 `SymbolIcon` 换成 `FontIcon`（Fluent 图标码位）
 - **`ToggleSwitch` 统一成纯开关**（无「开/关」文字、贴右对齐）：两个坑叠在一起 ——
   ① `OnContent`/`OffContent` 的默认值是**本地化字符串**（中文「开/关」），把属性删掉不是不显示，而是回退到默认值，必须显式写 `OnContent="" OffContent=""`；
   ② 默认样式带 `MinWidth=154`（原本给文字留的位置），文字清空后这 154px 变成右侧空白、开关浮在中间，要配 `MinWidth="0"` 才会贴紧卡片右边缘、与下拉框对齐
 - 深色主题实测：标题栏文字、三个系统按钮、导航文字均正常反色
-
-仍与 DeskBox 不同的两处（有意保留）：
-- 标题栏没放全局搜索框 —— 搜索在「标记清单」页内，`Ctrl+F` 已能直达
-- 导航图标是单色（跟随主题），DeskBox 是彩色品牌图标
 
 ### 应用图标重做（2026-11-24 00:25 重打包）
 
