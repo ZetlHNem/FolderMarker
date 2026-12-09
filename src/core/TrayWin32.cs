@@ -48,6 +48,17 @@ internal static partial class Program
     private static volatile bool _trayMenuBusy;
     private static long _trayMenuIgnoreUntilMs;
 
+    // 菜单子进程异步等待用状态。
+    // 以前在 WM_RBUTTONUP 里同步 WaitForExit，托盘 UI 线程被堵住，
+    // 鼠标光标会转圈直到菜单窗口就绪（约 1-2 秒）。改成 Exited 事件回调 +
+    // 自定义消息回主线程执行命令，消息循环全程不被阻塞。
+    private const int WM_TRAYMENU_DONE = WM_APP + 2;
+    private static List<string> _trayMenuMarked;
+    private static string _trayMenuResultPath;
+    // 必须持有进程引用：只靠局部变量 + 闭包时，GC 可能在菜单还开着时回收
+    // Process 对象，Exited 事件就不再触发，菜单点完没反应。
+    private static Process _trayMenuProc;
+
     private const uint MF_STRING = 0x0000;
     private const uint MF_SEPARATOR = 0x0800;
     private const uint MF_POPUP = 0x0010;
@@ -463,12 +474,13 @@ internal static partial class Program
                         return IntPtr.Zero;
                     }
                     _trayMenuBusy = true;
-                    try { ShowTrayMenu(hWnd); }
-                    catch { }
-                    finally
+                    // 异步：启动菜单进程后立刻返回，消息循环继续跑，
+                    // 鼠标光标不会因为等子进程而转圈。结果由 WM_TRAYMENU_DONE 送回来。
+                    try { ShowTrayMenuAsync(hWnd); }
+                    catch
                     {
-                        _trayMenuIgnoreUntilMs = Environment.TickCount64 + 400;
                         _trayMenuBusy = false;
+                        _trayMenuIgnoreUntilMs = Environment.TickCount64 + 400;
                     }
                 }
                 else if (evt == WM_LBUTTONDBLCLK)
@@ -506,6 +518,24 @@ internal static partial class Program
                     }
                     return IntPtr.Zero;
                 }
+                return IntPtr.Zero;
+
+            case WM_TRAYMENU_DONE:
+                // 菜单子进程已退出（用户选了某项或菜单被关掉）。
+                // wParam = 命令 id，0 表示没选任何项。
+                try
+                {
+                    int doneCmd = (int)wParam.ToInt64();
+                    var doneMarked = _trayMenuMarked;
+                    CleanupTrayMenuResult();
+                    _trayMenuBusy = false;
+                    _trayMenuIgnoreUntilMs = Environment.TickCount64 + 400;
+                    if (doneCmd != 0 && doneMarked != null)
+                    {
+                        RunTrayCommand(doneCmd, doneMarked);
+                    }
+                }
+                catch (Exception ex) { TryLog(ex); }
                 return IntPtr.Zero;
 
             case WM_SETTINGCHANGE:
@@ -625,7 +655,7 @@ internal static partial class Program
     /// 以前 WinUI 起不来会回退到原生 TrackPopupMenuEx，但那会弹出旧样式菜单，
     /// 用户明确不要；现在失败就静默不弹，不再掉回旧菜单。
     /// </summary>
-    private static void ShowTrayMenu(IntPtr owner)
+    private static void ShowTrayMenuAsync(IntPtr owner)
     {
         var marked = new List<string>();
         try
@@ -648,21 +678,68 @@ internal static partial class Program
             GetCursorPos(out clickPt);
         }
 
-        int cmd = 0;
-        bool shown = false;
+        StartWinUiMenuAsync(owner, clickPt, marked);
+    }
+
+    /// <summary>
+    /// 启动菜单子进程后立即返回，不阻塞消息循环。
+    /// 子进程退出时在回调线程读结果，再 PostMessage 回主线程执行命令 ——
+    /// 这样鼠标光标不会因为等子进程而转圈（旧实现同步 WaitForExit 会转 1-2 秒）。
+    /// </summary>
+    private static void StartWinUiMenuAsync(IntPtr owner, POINT clickPt, List<string> marked)
+    {
+        _trayMenuMarked = marked;
+        _trayMenuResultPath = TrayMenuResult.CreatePath(DataDirPath());
+
+        var psi = new ProcessStartInfo(SelfExePath(),
+            "traymenu \"" + _trayMenuResultPath + "\" " + clickPt.X + " " + clickPt.Y)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+
+        Process proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+        _trayMenuProc = proc;
+        proc.Exited += (s, e) =>
+        {
+            int cmd = 0;
+            try { cmd = TrayMenuResult.Read(_trayMenuResultPath); }
+            catch { }
+            try { PostMessageW(owner, WM_TRAYMENU_DONE, (IntPtr)cmd, IntPtr.Zero); }
+            catch { }
+            _trayMenuProc = null;
+            try { proc.Dispose(); } catch { }
+        };
+
         try
         {
-            shown = TryShowWinUiMenu(out cmd, clickPt);
+            if (!proc.Start())
+            {
+                _trayMenuProc = null;
+                _trayMenuBusy = false;
+                _trayMenuIgnoreUntilMs = Environment.TickCount64 + 400;
+                CleanupTrayMenuResult();
+                return;
+            }
         }
-        catch
+        catch (Exception ex)
         {
-            shown = false;
+            TryLog(ex);
+            _trayMenuProc = null;
+            _trayMenuBusy = false;
+            _trayMenuIgnoreUntilMs = Environment.TickCount64 + 400;
+            CleanupTrayMenuResult();
         }
+    }
 
-        // 不再回退到旧原生菜单：失败就静默退出，避免连点时冒出两套样式的菜单
-        if (!shown) { return; }
-
-        if (cmd != 0) { RunTrayCommand(cmd, marked); }
+    /// <summary>清掉本次菜单的结果文件与暂存状态</summary>
+    private static void CleanupTrayMenuResult()
+    {
+        _trayMenuMarked = null;
+        string path = _trayMenuResultPath;
+        _trayMenuResultPath = null;
+        try { if (path != null && File.Exists(path)) { File.Delete(path); } }
+        catch (Exception ex) { TryLog(ex); }
     }
 
     /// <summary>
@@ -746,44 +823,6 @@ internal static partial class Program
     /// 1x1 的锚点窗口、在鼠标位置弹出 MenuFlyout，选完把命令 id 写进临时文件再退出。
     /// 代价是几百毫秒的启动时间，换来与主控制台完全一致的菜单观感。
     /// </summary>
-    private static bool TryShowWinUiMenu(out int cmd, POINT clickPt)
-    {
-        cmd = 0;
-        // 每次弹菜单用独立结果文件：按 PID 命名时，连点/残留进程会写同一个文件，
-        // 读到脏数据就误判失败并回退到旧的原生菜单。
-        string resultPath = null;
-
-        try
-        {
-            resultPath = TrayMenuResult.CreatePath(DataDirPath());
-            var psi = new ProcessStartInfo(SelfExePath(),
-                "traymenu \"" + resultPath + "\" " + clickPt.X + " " + clickPt.Y);
-            psi.UseShellExecute = false;
-            psi.CreateNoWindow = true;
-            using (Process p = Process.Start(psi))
-            {
-                if (p == null) { throw new IOException("无法启动托盘菜单进程。"); }
-                // 菜单进程有 60s 自动关闭兜底，这里略放宽，防止真的卡住时把托盘永久堵死
-                if (!p.WaitForExit(70 * 1000))
-                {
-                    try { p.Kill(); } catch { }
-                    throw new TimeoutException("托盘菜单进程未在限定时间内退出。");
-                }
-            }
-            cmd = TrayMenuResult.Read(resultPath);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            TryLog(ex);
-            return false;
-        }
-        finally
-        {
-            try { if (resultPath != null && File.Exists(resultPath)) File.Delete(resultPath); }
-            catch (Exception ex) { TryLog(ex); }
-        }
-    }
 
     /// <summary>给 traymenu 子进程用：自己读当前状态并构建同一份菜单项。</summary>
     internal static List<TrayMenuItem> BuildTrayMenuItemsForTray()
