@@ -31,6 +31,13 @@ namespace FolderMarker.WinUI3
             {
                 string head = args[0].Trim().ToLowerInvariant();
 
+                // 安装末尾启动的独立 helper：重启 Explorer 并恢复窗口。
+                // 不能在安装向导进程里同步做（实测会卡死），所以走独立进程。
+                if (head == "shell-reload")
+                {
+                    return Services.ExplorerShellReloader.Run(args);
+                }
+
                 if (head == "icon" || head == "icon-selection")
                 {
                     try

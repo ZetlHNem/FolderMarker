@@ -26,7 +26,7 @@ namespace FolderMarker.WinUI3.Services
     {
         public const string AppName = "文件夹标记";
         public const string Publisher = "FolderMarker";
-        public const string Version = "3.0.2";
+        public const string Version = "3.0.3";
         public const int ShellExtVer = 25;   // v25: canonical FolderMarker.exe command target
 
         /// <summary>老版本 Inno 生成的卸载项，升级时要摘掉，否则「应用和功能」里会留一条死链。</summary>
@@ -88,6 +88,13 @@ namespace FolderMarker.WinUI3.Services
             }
             Report(progress, "正在停止运行中的程序…", "", 1);
             KillInstances();
+
+            // 菜单扩展 DLL 被 explorer.exe 加载（COM），必须在复制前释放，
+            // 否则复制阶段会报「文件正在使用」并回滚。
+            string shellDll = Path.Combine(target, "FolderMarker.Shell.dll");
+            ExplorerGuard.ReleaseShellExtension(shellDll, progress,
+                (step, detail, pct) => Report(progress, step, detail, pct));
+
             Report(progress, "正在复制程序文件…", "0 / " + copies.Count, 5);
             PayloadCopy.Copy(copies, ct, (index, done) =>
             {
@@ -122,6 +129,10 @@ namespace FolderMarker.WinUI3.Services
             //    不在这里自动启动管理窗口。
             Report(progress, "正在刷新图标缓存…", "", 99);
             RefreshIconCache();
+
+            // 若本次安装注销过菜单扩展包，重新注册后必须重启 Explorer，
+            // 新版 COM 扩展才会被外壳加载（否则要等用户下次重启才出现菜单）。
+            ExplorerGuard.ReloadExplorerIfNeeded();
             Report(progress, "安装完成", "", 100);
         }
 
