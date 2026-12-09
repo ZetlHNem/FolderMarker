@@ -385,7 +385,9 @@ internal static partial class Program
                 _trayIcon = hIcon;
                 _trayIconOwns = ownsIcon;
                 SetTimer(hwnd, (IntPtr)1, 30000, IntPtr.Zero);   // 启动 30 秒后查一次更新
-                SetTimer(hwnd, (IntPtr)2, 2000, IntPtr.Zero);    // 盯「托盘常驻」+ 图标样式开关
+                // 2 秒太密：每次都要读 settings.txt 判断图标样式，任务管理器里表现为
+                // 托盘进程持续读磁盘。图标样式开关晚 30 秒生效用户完全无感。
+                SetTimer(hwnd, (IntPtr)2, 30000, IntPtr.Zero);   // 盯「托盘常驻」+ 图标样式开关
 
                 // 按用户选择初始化经典菜单；仅系统模式随主题换色。
                 ApplySubmenuIconTheme(force: true);

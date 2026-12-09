@@ -181,15 +181,21 @@ internal static partial class Program
             {
                 System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
                 int added = 0;
+                bool scannedNetworkRoot = false;
 
                 foreach (string r in roots)
                 {
-                    // 断了的共享盘不扫：扫也扫不出来，只会白等超时
-                    if (IsUncPath(r) && !ShareReachable(ShareRoot(r) ?? r))
+                    // 断了的共享盘不扫：扫也扫不出来，只会白等超时。
+                    // 必须用 IsNetworkPath 而不是 IsUncPath —— 映射盘符（Z:\...）的
+                    // IsUncPath 返回 false，会被当成普通本地盘递归扫；网络盘掉线时
+                    // 每次访问都等超时，表现为进程持续读写磁盘、CPU 空转。
+                    bool isNet = IsNetworkPath(r);
+                    if (isNet && !ShareReachable(ShareRoot(r) ?? r))
                     {
                         DebugLog("root scan skip: 共享盘不可达 " + r);
                         continue;
                     }
+                    if (isNet) { scannedNetworkRoot = true; }
 
                     foreach (string f in ScanMarkedFolders(r))
                     {
@@ -205,9 +211,10 @@ internal static partial class Program
                 sw.Stop();
                 int configured = _rootScanSettingMinutes > 0
                     ? _rootScanSettingMinutes : DefaultRootScanMinutes;
-                // 慢根保护优先：单次超过 2 秒就拉到 30 分钟，不让用户设的小值压垮大共享盘；
-                // 否则严格用设置页的值，不再硬写 5 分钟（这就是原来的覆盖 bug）。
-                _rootScanInterval = sw.Elapsed > TimeSpan.FromSeconds(2)
+                // 慢根保护优先：单次超过 2 秒就拉到 30 分钟，不让用户设的小值压垮大共享盘。
+                // 扫了网络盘也直接按 30 分钟算：递归枚举共享盘（最多两万个目录）的元数据开销
+                // 远高于本地盘，而共享盘上的标记变化本来就很慢，一分钟一刷纯属浪费 IO。
+                _rootScanInterval = (sw.Elapsed > TimeSpan.FromSeconds(2) || scannedNetworkRoot)
                     ? TimeSpan.FromMinutes(30)
                     : TimeSpan.FromMinutes(Math.Max(1, configured));
                 TimeSpan delay = NextRootScanDelay();
@@ -475,10 +482,11 @@ internal static partial class Program
     {
         List<string> found = new List<string>();
 
-        if (IsUncPath(root))
+        if (IsNetworkPath(root))
         {
-            string share = ShareRoot(root);
-            if (!string.IsNullOrEmpty(share) && !ShareReachable(share))
+            // 同根扫描：映射盘符也算网络盘，掉线时直接放弃，别递归等超时。
+            string share = ShareRoot(root) ?? root;
+            if (!ShareReachable(share))
             {
                 DebugLog("scan skip: 共享盘不可达 " + root);
                 return found;

@@ -18,7 +18,7 @@ internal static partial class Program
     // 现在统一到 settings.txt；settings.ini 只作为升级兜底读一次。
 
     /// <summary>程序版本号（与 FolderMarker.iss 的 MyAppVersion 保持一致）</summary>
-    private const string AppVersion = "3.0.4";
+    private const string AppVersion = "3.0.5";
 
     private static string SettingsPath()
     {
@@ -38,12 +38,51 @@ internal static partial class Program
         return v ?? fallback;
     }
 
+    // 设置文件缓存。
+    // 托盘每 2 秒要读一次图标样式（WM_TIMER 2 里 ApplySubmenuIconTheme），而
+    // GetSetting 每次都 File.ReadAllLines 整个文件，实测 15 秒产生 45 次文件操作，
+    // 任务管理器里就显示成「后台进程一直在读磁盘」。
+    // 用 LastWriteTimeUtc + Length 判断文件变没变，没变就直接复用缓存行。
+    private static readonly object _settingsCacheLock = new object();
+    private static string _settingsCachePath;
+    private static DateTime _settingsCacheMtime;
+    private static long _settingsCacheLength;
+    private static string[] _settingsCacheLines;
+
+    /// <summary>写完设置后清缓存：同一时刻连续写两次时 mtime 可能不变</summary>
+    private static void InvalidateSettingsCache()
+    {
+        lock (_settingsCacheLock)
+        {
+            _settingsCacheLines = null;
+            _settingsCachePath = null;
+        }
+    }
+
     private static string ReadSettingFrom(string p, string key)
     {
         try
         {
             if (!File.Exists(p)) { return null; }
-            foreach (string line in File.ReadAllLines(p, Encoding.UTF8))
+
+            string[] lines;
+            lock (_settingsCacheLock)
+            {
+                FileInfo fi = new FileInfo(p);
+                if (_settingsCacheLines == null
+                    || !string.Equals(_settingsCachePath, p, StringComparison.OrdinalIgnoreCase)
+                    || _settingsCacheMtime != fi.LastWriteTimeUtc
+                    || _settingsCacheLength != fi.Length)
+                {
+                    _settingsCacheLines = File.ReadAllLines(p, Encoding.UTF8);
+                    _settingsCachePath = p;
+                    _settingsCacheMtime = fi.LastWriteTimeUtc;
+                    _settingsCacheLength = fi.Length;
+                }
+                lines = _settingsCacheLines;
+            }
+
+            foreach (string line in lines)
             {
                 int eq = line.IndexOf('=');
                 if (eq <= 0) { continue; }
@@ -94,6 +133,7 @@ internal static partial class Program
 
             Directory.CreateDirectory(DataDirPath());
             File.WriteAllLines(p, lines.ToArray(), new UTF8Encoding(false));
+            InvalidateSettingsCache();
         }
         catch { }
     }
