@@ -232,16 +232,65 @@ namespace FolderMarker.WinUI3.Pages
 
             UpdateBtn.IsEnabled = false;
             UpdateBtnText.Text = "下载中…";
-            bool started = await Task.Run(() => Engine.RunEngine("update install", true));
-            UpdateBtn.IsEnabled = true;
-            UpdateBtnText.Text = "立即检查";
+            UpdateProgressPanel.Visibility = Visibility.Visible;
+            UpdateProgressBar.Value = 0;
+            UpdateProgressText.Text = "准备下载…";
 
-            if (!started)
+            // 安装器是独立进程，进度靠轮询 update.log 里的「进度: N%」行回传。
+            using (var cts = new System.Threading.CancellationTokenSource())
             {
-                await ShowDialog("更新失败", "下载或启动安装包失败。可以到 GitHub Releases 手动下载安装。\r\n\r\n" + Engine.ReadLogTail("update.log", 8));
-                return;
+                var poll = Task.Run(async () =>
+                {
+                    while (!cts.IsCancellationRequested)
+                    {
+                        try
+                        {
+                            int pct = ReadUpdateProgress();
+                            if (pct >= 0)
+                            {
+                                UpdateProgressBar.Value = pct;
+                                UpdateProgressText.Text = "正在下载 " + pct + "%";
+                            }
+                        }
+                        catch { }
+                        try { await Task.Delay(300, cts.Token); } catch { }
+                    }
+                }, cts.Token);
+
+                bool started = await Task.Run(() => Engine.RunEngine("update install", true));
+                cts.Cancel();
+                try { await poll; } catch { }
+
+                UpdateBtn.IsEnabled = true;
+                UpdateBtnText.Text = "立即检查";
+                UpdateProgressPanel.Visibility = Visibility.Collapsed;
+
+                if (!started)
+                {
+                    await ShowDialog("更新失败", "下载或启动安装包失败。可以到 GitHub Releases 手动下载安装。\r\n\r\n" + Engine.ReadLogTail("update.log", 8));
+                    return;
+                }
             }
             try { Application.Current.Exit(); } catch { }
+        }
+
+        /// <summary>从 update.log 尾部读最新进度百分比，读不到返回 -1</summary>
+        private static int ReadUpdateProgress()
+        {
+            string log = Engine.ReadLogTail("update.log", 12);
+            if (string.IsNullOrEmpty(log)) { return -1; }
+            int pct = -1;
+            foreach (var line in log.Split('\n'))
+            {
+                int i = line.IndexOf("进度:", StringComparison.Ordinal);
+                if (i < 0) { continue; }
+                int j = i + 3;
+                while (j < line.Length && (line[j] == ' ' || line[j] == '\t')) { j++; }
+                int k = j;
+                while (k < line.Length && char.IsDigit(line[k])) { k++; }
+                if (k > j && int.TryParse(line.Substring(j, k - j), out int v)) { pct = v; }
+            }
+            return pct;
         }
 
         // ---------------- 数据 ----------------

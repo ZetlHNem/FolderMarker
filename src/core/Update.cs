@@ -225,15 +225,27 @@ internal static partial class Program
 
             if (progress != null) { progress(100, "下载完成，正在安装…"); }
 
+            Diag("正在退出程序并启动安装器…");
             ProcessStartInfo psi = new ProcessStartInfo(temp);
             psi.Arguments = "/VERYSILENT /NORESTART /MERGETASKS=!desktopicon";
             psi.UseShellExecute = true;
-            Process.Start(psi);
+            Process installer = Process.Start(psi);
+            if (installer == null) { return "无法启动安装程序"; }
+
+            // 安装器已启动，此时结束所有 FolderMarker 进程（含本进程），
+            // 释放 _setup / 程序目录里 DLL 的文件锁。
+            // 必须先启动再结束：反了没人拉起安装器。
+            // 不结束会导致安装器弹「DeleteFile 失败；错误代码 5。拒绝访问」让用户手动重试。
+            KillAllInstances();
             return null;
         }
         catch (Exception ex)
         {
-            return ShortNetError(ex);
+            string err = ShortNetError(ex);
+            // 下载/启动阶段的异常也要落日志：界面只在失败时读 update.log 尾部，
+            // 不写就只剩版本信息，看不出失败原因。
+            Diag("下载异常: " + ex.GetType().Name + " — " + err);
+            return err;
         }
         finally
         {
@@ -306,6 +318,10 @@ internal static partial class Program
     /// <summary>命令行：update 检查版本，update install 直接下载安装</summary>
     private static int CmdUpdate(string[] args)
     {
+        // 每次调用从干净日志开始：界面用 ReadLogTail 展示本次结果，
+        // 不清空会把上一次检查的记录一起显示出来（看起来像重复检查）。
+        ResetLog();
+
         UpdateInfo info = CheckLatestVersion();
         if (!info.Ok)
         {
@@ -318,11 +334,58 @@ internal static partial class Program
         Diag("下载: " + info.DownloadUrl);
         if (newer && args.Length > 1 && args[1].Equals("install", StringComparison.OrdinalIgnoreCase))
         {
-            string err = DownloadAndInstall(info, null);
+            Diag("开始下载安装包…");
+            // 进度写日志：安装器是跨进程调用，UI 只能靠轮询 update.log 拿进度。
+            // 同一百分比只写一次，避免日志被刷屏。
+            int lastPct = -1;
+            string err = DownloadAndInstall(info, (pct, text) =>
+            {
+                if (pct == lastPct) { return; }
+                lastPct = pct;
+                Diag("进度: " + pct + "% " + text);
+            });
             if (err != null) { Diag("安装失败: " + err); return 2; }
             Diag("已开始安装 " + info.Version);
         }
         return 0;
+    }
+
+    /// <summary>清空 update.log，让本次调用独占日志</summary>
+    private static void ResetLog()
+    {
+        try
+        {
+            string p = Path.Combine(DataDirPath(), "update.log");
+            if (File.Exists(p)) { File.Delete(p); }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// 结束所有 FolderMarker 进程（含本进程），释放文件锁供安装器覆盖。
+    /// 新旧程序名都要覆盖：旧版本可能还叫 FolderMarker3。
+    /// </summary>
+    private static void KillAllInstances()
+    {
+        foreach (string name in new[] { "FolderMarker", "FolderMarker3" })
+        {
+            Process[] procs;
+            try { procs = Process.GetProcessesByName(name); }
+            catch { continue; }
+            foreach (Process p in procs)
+            {
+                try
+                {
+                    // 本进程最后处理：先让其它实例退出，文件锁释放得更干净。
+                    if (p.Id == Environment.ProcessId) { continue; }
+                    p.Kill();
+                    p.WaitForExit(3000);
+                }
+                catch { }
+            }
+        }
+        // 本进程用 Environment.Exit 而非 Kill：Kill 自己会让调用方拿到异常退出码。
+        try { Environment.Exit(0); } catch { }
     }
 
     /// <summary>给命令行用的简单输出（写诊断文件 + 控制台）</summary>
