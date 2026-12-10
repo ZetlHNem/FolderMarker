@@ -214,6 +214,8 @@ namespace FolderMarker.WinUI3
                 // 同步到设置页：从这里点「下载并安装」时用户可能切到常规页看进度，
                 // 不写状态的话那边按钮/进度条还是「立即检查」。
                 Services.UpdateUiState.Set(2, 0);
+                // 告诉下载子进程别杀掉本窗口：要留着渲染进度，收尾时自己退出。
+                try { Environment.SetEnvironmentVariable("FM_UPDATE_UI_PID", Environment.ProcessId.ToString()); } catch { }
                 using (var cts = new System.Threading.CancellationTokenSource())
                 {
                     var poll = System.Threading.Tasks.Task.Run(async () =>
@@ -235,6 +237,9 @@ namespace FolderMarker.WinUI3
                     try { await poll; } catch { }
                 }
                 Services.UpdateUiState.Set(3, 100);
+                // 让「下载完成 / 正在退出」有机会渲染出来（下载快时尤其需要）
+                await System.Threading.Tasks.Task.Delay(600);
+                try { Environment.SetEnvironmentVariable("FM_UPDATE_UI_PID", null); } catch { }
                 try { Application.Current.Exit(); } catch { }
             }
             catch { }

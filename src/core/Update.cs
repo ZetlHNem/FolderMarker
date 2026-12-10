@@ -163,7 +163,7 @@ internal static partial class Program
     /// 下载完先校验是 PE 文件（MZ 头）再执行，避免把错误页当安装包跑。
     /// progress(percent, status) 可选：UI 用来显示实时进度，null 表示不报进度。
     /// </summary>
-    private static string DownloadAndInstall(UpdateInfo info, Action<int, string> progress)
+    private static string DownloadAndInstall(UpdateInfo info, Action<int, string> progress, int keepPid = 0)
     {
         string temp = null;
         try
@@ -232,11 +232,12 @@ internal static partial class Program
             Process installer = Process.Start(psi);
             if (installer == null) { return "无法启动安装程序"; }
 
-            // 安装器已启动，此时结束所有 FolderMarker 进程（含本进程），
+            // 安装器已启动，此时结束其它 FolderMarker 进程（托盘/守护/旧安装向导），
             // 释放 _setup / 程序目录里 DLL 的文件锁。
             // 必须先启动再结束：反了没人拉起安装器。
             // 不结束会导致安装器弹「DeleteFile 失败；错误代码 5。拒绝访问」让用户手动重试。
-            KillAllInstances();
+            // keepPid 是发起更新的管理窗口：必须留着它显示进度，等它自己收尾退出。
+            KillOtherInstances(keepPid);
             return null;
         }
         catch (Exception ex)
@@ -335,6 +336,12 @@ internal static partial class Program
         if (newer && args.Length > 1 && args[1].Equals("install", StringComparison.OrdinalIgnoreCase))
         {
             Diag("开始下载安装包…");
+            // UI 通过环境变量告诉下载子进程「这个 PID 别杀」——它是发起更新的窗口，
+            // 要留着把进度渲染出来，收尾时自己退出。
+            int keepPid = 0;
+            string keepEnv = Environment.GetEnvironmentVariable("FM_UPDATE_UI_PID");
+            if (!string.IsNullOrEmpty(keepEnv)) { int.TryParse(keepEnv, out keepPid); }
+
             // 进度写日志：安装器是跨进程调用，UI 只能靠轮询 update.log 拿进度。
             // 同一百分比只写一次，避免日志被刷屏。
             int lastPct = -1;
@@ -343,7 +350,7 @@ internal static partial class Program
                 if (pct == lastPct) { return; }
                 lastPct = pct;
                 Diag("进度: " + pct + "% " + text);
-            });
+            }, keepPid);
             if (err != null) { Diag("安装失败: " + err); return 2; }
             Diag("已开始安装 " + info.Version);
         }
@@ -362,11 +369,16 @@ internal static partial class Program
     }
 
     /// <summary>
-    /// 结束所有 FolderMarker 进程（含本进程），释放文件锁供安装器覆盖。
+    /// 结束**其它** FolderMarker 进程（托盘、守护、残留的安装向导），释放文件锁。
     /// 新旧程序名都要覆盖：旧版本可能还叫 FolderMarker3。
+    ///
+    /// 不结束本进程：本进程可能正跑着管理台界面，强杀会让「下载中…」的状态
+    /// 永远收不回来（用户看到的就是按钮和进度条一直不刷新，然后窗口突然消失）。
+    /// 何时退出由调用方决定 —— 界面先刷新完控件，再 Application.Current.Exit()。
     /// </summary>
-    private static void KillAllInstances()
+    private static void KillOtherInstances(int keepPid)
     {
+        int self = Environment.ProcessId;
         foreach (string name in new[] { "FolderMarker", "FolderMarker3" })
         {
             Process[] procs;
@@ -376,16 +388,15 @@ internal static partial class Program
             {
                 try
                 {
-                    // 本进程最后处理：先让其它实例退出，文件锁释放得更干净。
-                    if (p.Id == Environment.ProcessId) { continue; }
+                    // 本进程（下载子进程）和发起更新的 UI 进程都要留着：
+                    // UI 要把「下载完成 / 正在退出」渲染出来再自己退出。
+                    if (p.Id == self || p.Id == keepPid) { continue; }
                     p.Kill();
                     p.WaitForExit(3000);
                 }
                 catch { }
             }
         }
-        // 本进程用 Environment.Exit 而非 Kill：Kill 自己会让调用方拿到异常退出码。
-        try { Environment.Exit(0); } catch { }
     }
 
     /// <summary>给命令行用的简单输出（写诊断文件 + 控制台）</summary>

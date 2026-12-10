@@ -291,6 +291,8 @@ namespace FolderMarker.WinUI3.Pages
             UpdateProgressPanel.Visibility = Visibility.Visible;
             UpdateProgressBar.Value = 0;
             UpdateProgressText.Text = "准备下载…";
+            // 告诉下载子进程别杀掉本窗口：留着渲染进度，收尾时自己退出
+            try { Environment.SetEnvironmentVariable("FM_UPDATE_UI_PID", Environment.ProcessId.ToString()); } catch { }
 
             // 安装器是独立进程，进度靠轮询 update.log 里的「进度: N%」行回传。
             using (var cts = new System.Threading.CancellationTokenSource())
@@ -319,6 +321,7 @@ namespace FolderMarker.WinUI3.Pages
                 try { await poll; } catch { }
 
                 Services.UpdateUiState.Set(0);
+                try { Environment.SetEnvironmentVariable("FM_UPDATE_UI_PID", null); } catch { }
                 UpdateBtn.IsEnabled = true;
                 UpdateBtnText.Text = "立即检查";
                 UpdateProgressPanel.Visibility = Visibility.Collapsed;
@@ -332,6 +335,7 @@ namespace FolderMarker.WinUI3.Pages
                 // 安装器已在跑。先把状态同步回控件（否则会停在「下载中…」），
                 // 让界面渲染出来，再退出本进程释放文件锁给安装器覆盖。
                 Services.UpdateUiState.Set(3, 100);
+                try { Environment.SetEnvironmentVariable("FM_UPDATE_UI_PID", null); } catch { }
                 UpdateProgressPanel.Visibility = Visibility.Visible;
                 UpdateProgressBar.Value = 100;
                 UpdateProgressText.Text = "已启动安装程序，正在退出…";
