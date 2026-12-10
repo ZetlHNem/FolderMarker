@@ -26,7 +26,7 @@ namespace FolderMarker.WinUI3.Services
     {
         public const string AppName = "文件夹标记";
         public const string Publisher = "FolderMarker";
-        public const string Version = "3.0.5";
+        public const string Version = "3.0.6";
         public const int ShellExtVer = 25;   // v25: canonical FolderMarker.exe command target
 
         /// <summary>老版本 Inno 生成的卸载项，升级时要摘掉，否则「应用和功能」里会留一条死链。</summary>

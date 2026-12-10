@@ -11,7 +11,7 @@
 ; 独立入口 Uninstall.exe 随负载复制，打开现有卸载界面；不创建开始菜单卸载快捷方式。
 
 #define MyAppName "文件夹标记"
-#define MyAppVersion "3.0.5"
+#define MyAppVersion "3.0.6"
 
 [Setup]
 AppId={{8F3A5C21-7B4D-4E96-9A1E-2D6C4B8F0A31}

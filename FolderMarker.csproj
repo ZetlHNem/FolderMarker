@@ -19,9 +19,9 @@
     <LangVersion>latest</LangVersion>
     <!-- Product identity stays stable across versions; version is stored separately. -->
     <AssemblyName>FolderMarker</AssemblyName>
-    <Version>3.0.5</Version>
-    <FileVersion>3.0.5.0</FileVersion>
-    <AssemblyVersion>3.0.5.0</AssemblyVersion>
+    <Version>3.0.6</Version>
+    <FileVersion>3.0.6.0</FileVersion>
+    <AssemblyVersion>3.0.6.0</AssemblyVersion>
     <!-- 3.0 不编译 WPF UI 诊断代码（RunUi / uiprobe / WinUi 样式断言） -->
     <DefineConstants>$(DefineConstants);FM_WINUI3;DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <NoWarn>$(NoWarn);CA1416</NoWarn>

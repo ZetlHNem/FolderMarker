@@ -211,10 +211,55 @@ namespace FolderMarker.WinUI3
                 };
                 if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
 
-                await System.Threading.Tasks.Task.Run(() => Engine.RunEngine("update install", true));
+                // 同步到设置页：从这里点「下载并安装」时用户可能切到常规页看进度，
+                // 不写状态的话那边按钮/进度条还是「立即检查」。
+                Services.UpdateUiState.Set(2, 0);
+                using (var cts = new System.Threading.CancellationTokenSource())
+                {
+                    var poll = System.Threading.Tasks.Task.Run(async () =>
+                    {
+                        while (!cts.IsCancellationRequested)
+                        {
+                            try
+                            {
+                                int pct = ReadStartupUpdateProgress();
+                                if (pct >= 0) { Services.UpdateUiState.Set(2, pct); }
+                            }
+                            catch { }
+                            try { await System.Threading.Tasks.Task.Delay(300, cts.Token); } catch { }
+                        }
+                    }, cts.Token);
+
+                    await System.Threading.Tasks.Task.Run(() => Engine.RunEngine("update install", true));
+                    cts.Cancel();
+                    try { await poll; } catch { }
+                }
+                Services.UpdateUiState.Set(3, 100);
                 try { Application.Current.Exit(); } catch { }
             }
             catch { }
+        }
+
+        /// <summary>从 update.log 尾部取最新「进度: N%」，读不到返回 -1</summary>
+        private static int ReadStartupUpdateProgress()
+        {
+            try
+            {
+                string log = Engine.ReadLogTail("update.log", 12);
+                int pct = -1;
+                foreach (string line in log.Split('\n'))
+                {
+                    int i = line.IndexOf("进度: ", StringComparison.Ordinal);
+                    if (i < 0) { continue; }
+                    string tail = line.Substring(i + 3);
+                    int end = tail.IndexOf('%');
+                    if (end <= 0) { continue; }
+                    int v;
+                    if (int.TryParse(tail.Substring(0, end), out v)) { pct = v; }
+                }
+                return pct;
+            }
+            catch { return -1; }
         }
 
         private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)

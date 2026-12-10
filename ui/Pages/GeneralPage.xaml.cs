@@ -36,6 +36,8 @@ namespace FolderMarker.WinUI3.Pages
             _loading = false;
         }
 
+        private Microsoft.UI.Xaml.DispatcherTimer _updateSyncTimer;
+
         private void Page_Loaded(object sender, RoutedEventArgs e)
         {
             // 页面会被 NavigationView 缓存：再从设置里读一遍，和「外观」页改过的值保持一致
@@ -43,6 +45,57 @@ namespace FolderMarker.WinUI3.Pages
             _loading = true;
             SyncFromSettings();
             _loading = wasLoading;
+
+            // 更新可能由启动时弹窗发起（MainWindow），到这里把控件同步到真实进度
+            SyncUpdateUiState();
+            StartUpdateSyncTimer();
+        }
+
+        /// <summary>本页停留在前台时持续同步更新状态（下载由别的路径发起时也要动）</summary>
+        private void StartUpdateSyncTimer()
+        {
+            if (_updateSyncTimer != null) { return; }
+            _updateSyncTimer = new Microsoft.UI.Xaml.DispatcherTimer();
+            _updateSyncTimer.Interval = TimeSpan.FromMilliseconds(300);
+            _updateSyncTimer.Tick += (s, e) =>
+            {
+                if (Services.UpdateUiState.IsBusy) { SyncUpdateUiState(); }
+            };
+            _updateSyncTimer.Start();
+        }
+
+        /// <summary>把两条更新路径共用的状态反映到本页控件上</summary>
+        private void SyncUpdateUiState()
+        {
+            int stage = Services.UpdateUiState.Stage;
+            int pct = Services.UpdateUiState.Progress;
+
+            if (stage == 0)
+            {
+                UpdateBtn.IsEnabled = true;
+                UpdateBtnText.Text = "立即检查";
+                UpdateProgressPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            UpdateBtn.IsEnabled = false;
+            UpdateProgressPanel.Visibility = Visibility.Visible;
+            UpdateProgressBar.Value = pct;
+            if (stage == 1)
+            {
+                UpdateBtnText.Text = "检查中…";
+                UpdateProgressText.Text = "检查中…";
+            }
+            else if (stage == 2)
+            {
+                UpdateBtnText.Text = "下载中…";
+                UpdateProgressText.Text = "正在下载 " + pct + "%";
+            }
+            else
+            {
+                UpdateBtnText.Text = "正在安装…";
+                UpdateProgressText.Text = "已启动安装程序，正在退出…";
+            }
         }
 
         private void SyncFromSettings()
@@ -190,12 +243,14 @@ namespace FolderMarker.WinUI3.Pages
 
         private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
         {
+            Services.UpdateUiState.Set(1);
             UpdateBtn.IsEnabled = false;
             UpdateBtnText.Text = "检查中…";
 
             bool ok = await Task.Run(() => Engine.RunEngine("update", true));
             string log = Engine.ReadLogTail("update.log", 6);
 
+            Services.UpdateUiState.Set(0);
             UpdateBtn.IsEnabled = true;
             UpdateBtnText.Text = "立即检查";
 
@@ -230,6 +285,7 @@ namespace FolderMarker.WinUI3.Pages
             };
             if (await Dialogs.ShowAsync(ask) != ContentDialogResult.Primary) return;
 
+            Services.UpdateUiState.Set(2, 0);
             UpdateBtn.IsEnabled = false;
             UpdateBtnText.Text = "下载中…";
             UpdateProgressPanel.Visibility = Visibility.Visible;
@@ -248,6 +304,7 @@ namespace FolderMarker.WinUI3.Pages
                             int pct = ReadUpdateProgress();
                             if (pct >= 0)
                             {
+                                Services.UpdateUiState.Set(2, pct);
                                 UpdateProgressBar.Value = pct;
                                 UpdateProgressText.Text = "正在下载 " + pct + "%";
                             }
@@ -261,6 +318,7 @@ namespace FolderMarker.WinUI3.Pages
                 cts.Cancel();
                 try { await poll; } catch { }
 
+                Services.UpdateUiState.Set(0);
                 UpdateBtn.IsEnabled = true;
                 UpdateBtnText.Text = "立即检查";
                 UpdateProgressPanel.Visibility = Visibility.Collapsed;
@@ -270,6 +328,16 @@ namespace FolderMarker.WinUI3.Pages
                     await ShowDialog("更新失败", "下载或启动安装包失败。可以到 GitHub Releases 手动下载安装。\r\n\r\n" + Engine.ReadLogTail("update.log", 8));
                     return;
                 }
+
+                // 安装器已在跑。先把状态同步回控件（否则会停在「下载中…」），
+                // 让界面渲染出来，再退出本进程释放文件锁给安装器覆盖。
+                Services.UpdateUiState.Set(3, 100);
+                UpdateProgressPanel.Visibility = Visibility.Visible;
+                UpdateProgressBar.Value = 100;
+                UpdateProgressText.Text = "已启动安装程序，正在退出…";
+                UpdateBtn.IsEnabled = false;
+                UpdateBtnText.Text = "正在安装…";
+                await Task.Delay(600);
             }
             try { Application.Current.Exit(); } catch { }
         }
