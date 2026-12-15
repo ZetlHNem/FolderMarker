@@ -1,7 +1,6 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using FolderMarker.WinUI3.Services;
@@ -23,6 +22,7 @@ namespace FolderMarker.WinUI3.Pages
         public GeneralPage()
         {
             this.InitializeComponent();
+            Unloaded += (s, e) => UpdateUiState.Changed -= SyncUpdateUiState;
 
             for (int i = 0; i < ThemeTitles.Length; i++) ThemeBox.Items.Add(ThemeTitles[i]);
 
@@ -36,8 +36,6 @@ namespace FolderMarker.WinUI3.Pages
             _loading = false;
         }
 
-        private Microsoft.UI.Xaml.DispatcherTimer _updateSyncTimer;
-
         private void Page_Loaded(object sender, RoutedEventArgs e)
         {
             // 页面会被 NavigationView 缓存：再从设置里读一遍，和「外观」页改过的值保持一致
@@ -47,21 +45,9 @@ namespace FolderMarker.WinUI3.Pages
             _loading = wasLoading;
 
             // 更新可能由启动时弹窗发起（MainWindow），到这里把控件同步到真实进度
+            UpdateUiState.Changed -= SyncUpdateUiState;
+            UpdateUiState.Changed += SyncUpdateUiState;
             SyncUpdateUiState();
-            StartUpdateSyncTimer();
-        }
-
-        /// <summary>本页停留在前台时持续同步更新状态（下载由别的路径发起时也要动）</summary>
-        private void StartUpdateSyncTimer()
-        {
-            if (_updateSyncTimer != null) { return; }
-            _updateSyncTimer = new Microsoft.UI.Xaml.DispatcherTimer();
-            _updateSyncTimer.Interval = TimeSpan.FromMilliseconds(300);
-            _updateSyncTimer.Tick += (s, e) =>
-            {
-                if (Services.UpdateUiState.IsBusy) { SyncUpdateUiState(); }
-            };
-            _updateSyncTimer.Start();
         }
 
         /// <summary>把两条更新路径共用的状态反映到本页控件上</summary>
@@ -143,8 +129,8 @@ namespace FolderMarker.WinUI3.Pages
         {
             try
             {
-                MarkedCount.Text = Engine.ReadMarked().Count.ToString();
-                RootsCount.Text = Engine.ReadRoots().Count.ToString();
+                MarkedCount.Text = Engine.TryReadMarked(out var marks) ? marks.Count.ToString() : "读取失败";
+                RootsCount.Text = Engine.TryReadRoots(out var roots) ? roots.Count.ToString() : "读取失败";
 
                 int cacheFiles = 0;
                 long cacheBytes = 0;
@@ -243,126 +229,7 @@ namespace FolderMarker.WinUI3.Pages
 
         private async void CheckUpdate_Click(object sender, RoutedEventArgs e)
         {
-            Services.UpdateUiState.Set(1);
-            UpdateBtn.IsEnabled = false;
-            UpdateBtnText.Text = "检查中…";
-
-            bool ok = await Task.Run(() => Engine.RunEngine("update", true));
-            string log = Engine.ReadLogTail("update.log", 6);
-
-            Services.UpdateUiState.Set(0);
-            UpdateBtn.IsEnabled = true;
-            UpdateBtnText.Text = "立即检查";
-
-            if (!ok)
-            {
-                await ShowDialog("检查失败", "连不上 GitHub，或者被网络拦住了。\r\n\r\n" + log);
-                return;
-            }
-            if (log.IndexOf("（有更新）", StringComparison.Ordinal) < 0)
-            {
-                await ShowDialog("已是最新", "没有可用更新。");
-                return;
-            }
-
-            string latest = "";
-            foreach (var line in log.Split('\n'))
-            {
-                int i = line.IndexOf("最新版本:", StringComparison.Ordinal);
-                if (i >= 0) { latest = line.Substring(i + 5).Trim(); break; }
-            }
-
-            var ask = new ContentDialog
-            {
-                XamlRoot = this.XamlRoot,
-                Title = "发现新版本",
-                Content = string.IsNullOrEmpty(latest)
-                    ? "GitHub 上有新版本，是否现在下载并安装？"
-                    : "最新版本 " + latest + "，是否现在下载并安装？更新包从 GitHub 下载，装完会自动重启程序。",
-                PrimaryButtonText = "下载并安装",
-                CloseButtonText = "稍后",
-                DefaultButton = ContentDialogButton.Primary
-            };
-            if (await Dialogs.ShowAsync(ask) != ContentDialogResult.Primary) return;
-
-            Services.UpdateUiState.Set(2, 0);
-            UpdateBtn.IsEnabled = false;
-            UpdateBtnText.Text = "下载中…";
-            UpdateProgressPanel.Visibility = Visibility.Visible;
-            UpdateProgressBar.Value = 0;
-            UpdateProgressText.Text = "准备下载…";
-            // 告诉下载子进程别杀掉本窗口：留着渲染进度，收尾时自己退出
-            try { Environment.SetEnvironmentVariable("FM_UPDATE_UI_PID", Environment.ProcessId.ToString()); } catch { }
-
-            // 安装器是独立进程，进度靠轮询 update.log 里的「进度: N%」行回传。
-            using (var cts = new System.Threading.CancellationTokenSource())
-            {
-                var poll = Task.Run(async () =>
-                {
-                    while (!cts.IsCancellationRequested)
-                    {
-                        try
-                        {
-                            int pct = ReadUpdateProgress();
-                            if (pct >= 0)
-                            {
-                                Services.UpdateUiState.Set(2, pct);
-                                UpdateProgressBar.Value = pct;
-                                UpdateProgressText.Text = "正在下载 " + pct + "%";
-                            }
-                        }
-                        catch { }
-                        try { await Task.Delay(300, cts.Token); } catch { }
-                    }
-                }, cts.Token);
-
-                bool started = await Task.Run(() => Engine.RunEngine("update install", true));
-                cts.Cancel();
-                try { await poll; } catch { }
-
-                Services.UpdateUiState.Set(0);
-                try { Environment.SetEnvironmentVariable("FM_UPDATE_UI_PID", null); } catch { }
-                UpdateBtn.IsEnabled = true;
-                UpdateBtnText.Text = "立即检查";
-                UpdateProgressPanel.Visibility = Visibility.Collapsed;
-
-                if (!started)
-                {
-                    await ShowDialog("更新失败", "下载或启动安装包失败。可以到 GitHub Releases 手动下载安装。\r\n\r\n" + Engine.ReadLogTail("update.log", 8));
-                    return;
-                }
-
-                // 安装器已在跑。先把状态同步回控件（否则会停在「下载中…」），
-                // 让界面渲染出来，再退出本进程释放文件锁给安装器覆盖。
-                Services.UpdateUiState.Set(3, 100);
-                try { Environment.SetEnvironmentVariable("FM_UPDATE_UI_PID", null); } catch { }
-                UpdateProgressPanel.Visibility = Visibility.Visible;
-                UpdateProgressBar.Value = 100;
-                UpdateProgressText.Text = "已启动安装程序，正在退出…";
-                UpdateBtn.IsEnabled = false;
-                UpdateBtnText.Text = "正在安装…";
-                await Task.Delay(600);
-            }
-            try { Application.Current.Exit(); } catch { }
-        }
-
-        /// <summary>从 update.log 尾部读最新进度百分比，读不到返回 -1</summary>
-        private static int ReadUpdateProgress()
-        {
-            string log = Engine.ReadLogTail("update.log", 12);
-            if (string.IsNullOrEmpty(log)) { return -1; }
-            int pct = -1;
-            foreach (var line in log.Split('\n'))
-            {
-                int i = line.IndexOf("进度:", StringComparison.Ordinal);
-                if (i < 0) { continue; }
-                int j = i + 3;
-                while (j < line.Length && (line[j] == ' ' || line[j] == '\t')) { j++; }
-                int k = j;
-                while (k < line.Length && char.IsDigit(line[k])) { k++; }
-                if (k > j && int.TryParse(line.Substring(j, k - j), out int v)) { pct = v; }
-            }
-            return pct;
+            if (App.CurrentMain != null) await App.CurrentMain.CheckUpdateAsync();
         }
 
         // ---------------- 数据 ----------------
@@ -378,16 +245,5 @@ namespace FolderMarker.WinUI3.Pages
             catch { }
         }
 
-        private async Task ShowDialog(string title, string content)
-        {
-            var dlg = new ContentDialog
-            {
-                XamlRoot = this.XamlRoot,
-                Title = title,
-                Content = content,
-                CloseButtonText = "知道了"
-            };
-            await Dialogs.ShowAsync(dlg);
-        }
     }
 }

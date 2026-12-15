@@ -24,170 +24,54 @@ internal static partial class Program
         return Path.Combine(DataDir(), "roots.txt");
     }
 
-    private static List<string> ReadRoots()
+    // 文件不存在才是空清单。权限、占用和解码失败都必须中止写回及孤儿回收。
+    private static List<string> ReadPaths(string file)
     {
-        List<string> list = new List<string>();
+        var list = new List<string>();
         try
         {
-            string file = Io(RootsListPath());
-            if (!File.Exists(file))
-            {
-                return list;
-            }
-
-            foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
-            {
-                if (line.Trim().Length > 0)
-                {
-                    list.Add(line.Trim());
-                }
-            }
+            foreach (string line in File.ReadAllLines(Io(file), new UTF8Encoding(false, true)))
+                if (!string.IsNullOrWhiteSpace(line)) list.Add(line.Trim());
         }
-        catch { }
-
+        catch (FileNotFoundException) { }
         return list;
     }
 
-    private static void AddRoot(string root)
+    internal static List<string> ReadMarked() => ReadPaths(MarkedListPath());
+    internal static List<string> ReadRoots() => ReadPaths(RootsListPath());
+
+    // 同目录临时文件替换；读改写由同一把跨进程锁保护，失败时旧清单保持完整。
+    private static bool ChangePath(string file, string folder, bool add)
     {
-        try
+        using (PathLock(file))
         {
-            List<string> list = ReadRoots();
-            foreach (string r in list)
+            var paths = ReadPaths(file);
+            if (add)
             {
-                if (string.Equals(r, root, StringComparison.OrdinalIgnoreCase))
-                {
-                    return;
-                }
+                if (paths.Exists(p => SamePath(p, folder))) return false;
+                paths.Add(folder);
             }
+            else if (paths.RemoveAll(p => SamePath(p, folder)) == 0) return false;
 
-            list.Add(root);
-            File.WriteAllLines(Io(RootsListPath()), list.ToArray(), new UTF8Encoding(false));
-        }
-        catch { }
-    }
-
-    /// <summary>管理台里删掉一个共享盘根</summary>
-    private static void RemoveRoot(string root)
-    {
-        try
-        {
-            List<string> kept = new List<string>();
-            foreach (string r in ReadRoots())
-            {
-                if (!string.Equals(r, root, StringComparison.OrdinalIgnoreCase))
-                {
-                    kept.Add(r);
-                }
-            }
-
-            string file = Io(RootsListPath());
-            if (kept.Count == 0)
-            {
-                if (File.Exists(file)) { File.Delete(file); }
-            }
+            if (paths.Count == 0) File.Delete(Io(file));
             else
             {
-                File.WriteAllLines(file, kept.ToArray(), new UTF8Encoding(false));
-            }
-        }
-        catch { }
-    }
-
-    private static List<string> ReadMarked()
-    {
-        List<string> list = new List<string>();
-
-        try
-        {
-            string file = Io(MarkedListPath());
-            if (!File.Exists(file))
-            {
-                return list;
-            }
-
-            foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
-            {
-                string trimmed = line.Trim();
-                if (trimmed.Length > 0)
+                string temp = Io(file + "." + Guid.NewGuid().ToString("N") + ".tmp");
+                try
                 {
-                    list.Add(trimmed);
+                    File.WriteAllLines(temp, paths, new UTF8Encoding(false));
+                    File.Move(temp, Io(file), overwrite: true);
                 }
+                finally { if (File.Exists(temp)) File.Delete(temp); }
             }
-        }
-        catch { }
-
-        return list;
-    }
-
-    private static void WriteMarked(List<string> list)
-    {
-        try
-        {
-            string dir = DataDir();
-            string file = Io(MarkedListPath());
-
-            if (list == null || list.Count == 0)
-            {
-                if (File.Exists(file)) { File.Delete(file); }
-                return;
-            }
-
-            File.WriteAllLines(file, list.ToArray(), new UTF8Encoding(false));
-        }
-        catch { }
-    }
-
-    private static void AddMarked(string folder)
-    {
-        // 读改写要串行：守护进程扫共享盘时 AddMarked、用户同时在 UI 里标另一个文件夹，
-        // 两边各读一份旧清单再写回去，后写的那次会把前一条记录吞掉。
-        using (PathLock(MarkedListPath()))
-        {
-            try
-            {
-                List<string> list = ReadMarked();
-
-                for (int i = 0; i < list.Count; i++)
-                {
-                    if (SamePath(list[i], folder))
-                    {
-                        return;
-                    }
-                }
-
-                list.Add(folder);
-                WriteMarked(list);
-            }
-            catch { }
+            return true;
         }
     }
 
-    private static void RemoveMarked(string folder)
-    {
-        using (PathLock(MarkedListPath()))
-        {
-            try
-            {
-                List<string> list = ReadMarked();
-                List<string> keep = new List<string>();
-
-                for (int i = 0; i < list.Count; i++)
-                {
-                    if (!SamePath(list[i], folder))
-                    {
-                        keep.Add(list[i]);
-                    }
-                }
-
-                if (keep.Count != list.Count)
-                {
-                    WriteMarked(keep);
-                }
-            }
-            catch { }
-        }
-    }
+    private static bool AddMarked(string folder) => ChangePath(MarkedListPath(), folder, true);
+    private static bool RemoveMarked(string folder) => ChangePath(MarkedListPath(), folder, false);
+    internal static void AddRoot(string root) => ChangePath(RootsListPath(), root, true);
+    internal static void RemoveRoot(string root) => ChangePath(RootsListPath(), root, false);
 
     private static bool SamePath(string a, string b)
     {

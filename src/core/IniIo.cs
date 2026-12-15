@@ -352,6 +352,18 @@ internal static partial class Program
         catch (IOException ex) { TryLog(ex); return false; }
     }
 
+    // File.Exists 还会在拒绝访问、共享盘离线时返回 false，不能据此删除清单或覆盖文件。
+    private static bool TrySnapshotIni(string ini, out bool exists, out List<string> lines)
+    {
+        lines = new List<string>();
+        exists = false;
+        try { File.GetAttributes(ini); }
+        catch (FileNotFoundException) { return true; }
+        catch (Exception ex) { TryLog(ex); return false; }
+        exists = true;
+        return TryReadIni(ini, out lines);
+    }
+
     private static bool RecoverParkedIniFile(string ini)
     {
         using (PathLock(ini))

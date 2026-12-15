@@ -10,6 +10,38 @@ using System.Text;
 
 internal static partial class Program
 {
+    private static void SavePreviousColor(string folder, string color)
+    {
+        if (string.IsNullOrEmpty(color) || FolderMarker.WinUI3.Services.CustomIconImage.IsToken(color)) return;
+        try
+        {
+            string path = PrevColorPath(folder);
+            Directory.CreateDirectory(Io(Path.GetDirectoryName(path)));
+            File.WriteAllText(Io(path), color, new UTF8Encoding(false));
+        }
+        catch (Exception ex) { TryLog(ex); }
+    }
+
+    private static bool RestoreFailedMark(string ini, bool hadIni, List<string> original, FileAttributes? attributes)
+    {
+        try
+        {
+            if (hadIni)
+            {
+                if (!WriteIni(ini, original)) return false;
+                if (attributes.HasValue) File.SetAttributes(ini, attributes.Value);
+            }
+            else if (File.Exists(ini))
+            {
+                if (!TryReadIni(ini, out var snapshot) || !HasMarkerIconLines(snapshot)) return false;
+                File.SetAttributes(ini, FileAttributes.Normal);
+                File.Delete(ini);
+            }
+            return true;
+        }
+        catch (Exception ex) { TryLog(ex); return false; }
+    }
+
     /// <summary>
     /// 针对单个文件夹的命令（set / clear / undo / pick）。
     /// 路径校验、\?\ 长路径、返回码都收在这里，Main 只负责分发。
@@ -83,35 +115,13 @@ internal static partial class Program
                 DateTime nudgeBase = DateTime.MinValue;
                 using (PathLock(iniPath))
                 {
-                    List<string> snapshot;
-                    if (File.Exists(iniPath) && !TryReadIni(iniPath, out snapshot)) { return 6; }
-                    if (File.Exists(iniPath + ".fm_tmp")) { return 6; }
+                    if (!TrySnapshotIni(iniPath, out bool hadIni, out var snapshot)) return 6;
+                    if (File.Exists(iniPath + ".fm_tmp")) return 6;
+                    var iniAttrs = CaptureIniAttributes(iniPath);
                     FolderState before = FolderState.Capture(ioFolder);
-                    FolderState stored = LoadState(iniPath);
-                    // 记下当前颜色给「恢复上次颜色」用（换色/清除前都要）
-                    string curToken, curIconName;
-                    bool curIsCache;
-                    if (TryReadMarkedIcon(iniPath, out curIconName, out curToken, out curIsCache)
-                        && !string.IsNullOrEmpty(curToken)
-                        && !FolderMarker.WinUI3.Services.CustomIconImage.IsToken(curToken))
-                    {
-                        // curToken 为空时绝不能写：会留下 0 字节的 .prev，
-                        // 「恢复上次颜色」读到空值就永远失效，而且文件越积越多。
-                        try
-                        {
-                            Directory.CreateDirectory(Io(Path.GetDirectoryName(PrevColorPath(folder))));
-                            File.WriteAllText(Io(PrevColorPath(folder)), curToken, new UTF8Encoding(false));
-                        }
-                        catch { }
-                    }
-
-                    string prevIcon = ExtractIconResource(iniPath);   // 必须在 shell 覆盖之前读
-
-                    // 换色时 ini 里已经是我们的图标，真正的原图标存在 [FolderMarkerState] 里
-                    if (string.IsNullOrEmpty(prevIcon) && stored.Valid)
-                    {
-                        prevIcon = stored.PrevIcon;
-                    }
+                    if (!before.Valid) return 6;
+                    FolderState stored = OriginalState(snapshot, before);
+                    TryParseMarker(ReadIconResourceLines(snapshot), out _, out string previousColor, out _);
 
                     // 含图片/视频的文件夹：按 Windows 的三层公式（imageres 5 背板 + 内容缩略图 + 6 前盖）
                     // 合成「彩色外壳 + 内容预览」。ico 只写进本机缓存，绝不落到共享盘文件夹里。
@@ -147,7 +157,16 @@ internal static partial class Program
 
                     string icoName = Path.GetFileName(iconPath);
                     System.Diagnostics.Stopwatch swStep = System.Diagnostics.Stopwatch.StartNew();
-                    hr = ApplyIcon(folder, iconPath);
+                    // 先登记，再写 Shell。清单忙时不能留下无法追踪的标记。
+                    bool added = AddMarked(folder);
+                    try { hr = ApplyIcon(folder, iconPath); }
+                    catch (Exception ex)
+                    {
+                        TryLog(ex);
+                        if (RestoreFailedMark(iniPath, hadIni, snapshot, iniAttrs) && added) RemoveMarked(folder);
+                        KeepInvisible(ioFolder, before, clearing: true);
+                        return 6;
+                    }
                     long tApi = swStep.ElapsedMilliseconds;
 
                     // shell 也可能"返回成功但其实没写进去"（例如目录 ACL 拒绝写入，
@@ -180,21 +199,23 @@ internal static partial class Program
 
                     bool envPathWritten = RewriteIconAsEnvPath(iniPath, icoName, envRel);
 
-                    // An explicit color replaces the image and its transport data.
-                    // Keep the payload on failed writes so recovery remains possible.
-                    bool embeddedRemoved = false;
-                    if (envPathWritten && TryReadIni(iniPath, out var coloredIni))
-                        embeddedRemoved = !FolderMarker.WinUI3.Services.EmbeddedIcon.IsPresent(coloredIni)
-                            || WriteIni(iniPath, FolderMarker.WinUI3.Services.EmbeddedIcon.Remove(coloredIni));
-
-                    applied = fallbackWritten && envPathWritten && embeddedRemoved && MarkApplied(iniPath, icoName);
-
-                    // 把「标记前」的属性、时间戳、以及用户原有的自定义图标记进 ini，
-                    // 清除时才有据可依。只在第一次标记时写，换色不会覆盖原始记录。
-                    if (!SaveState(iniPath, before, prevIcon))
+                    // 颜色替换图片时，同时提交恢复记录并移除内嵌图片。
+                    applied = fallbackWritten && envPathWritten && MarkApplied(iniPath, icoName);
+                    if (applied)
                     {
-                        applied = false;
+                        // Shell 有时会截断其他段；只接受它的图标变更，其余字段来自原始快照。
+                        var updated = SetIconResource(StripMarkKeys(snapshot), @"%LOCALAPPDATA%\FolderMarker\" + envRel + ",0");
+                        applied = WriteIni(iniPath, WithOriginalState(updated, stored));
                     }
+                    if (!applied)
+                    {
+                        if (RestoreFailedMark(iniPath, hadIni, snapshot, iniAttrs) && added) RemoveMarked(folder);
+                        KeepInvisible(ioFolder, before, clearing: true);
+                        NotifyFolder(folder);
+                        ShowFailure("无法为这个文件夹设置图标，请检查文件夹权限或稍后重试。");
+                        return 6;
+                    }
+                    SavePreviousColor(folder, previousColor);
 
                     // 挪时间的基准：如果当前时间和「最初标记前」的记录只差几秒，
                     // 说明差的那点就是我们自己挪出来的，基准回到最初值，避免越换色越偏。
@@ -212,9 +233,6 @@ internal static partial class Program
                     // 用户看属性面板会以为文件夹被动过，这里全部还原。
                     swStep.Restart();
                     KeepInvisible(ioFolder, before);
-                    // A partially applied mark still needs recovery tracking.
-                    if (HasMarkerIcon(iniPath)) { AddMarked(folder); }
-
                     if (tApi > 80 || swStep.ElapsedMilliseconds > 80)
                     {
                         DebugLog("slow set api=" + tApi + "ms restore=" + swStep.ElapsedMilliseconds + "ms " + folder);
@@ -236,22 +254,12 @@ internal static partial class Program
                     NudgeWriteTime(folder, nudgeBase, 1 + ValidColorIndex(color));
                 }
 
-                if (!applied)
-                {
-                    ShowFailure("无法为这个文件夹设置图标。\r\n\r\n可能是没有写入权限，或者这个位置（只读磁盘、网络位置）不支持自定义文件夹图标。");
-                    return 6;
-                }
-
                 if (usedCacheIcon && cacheIcoPath != null)
                 {
                     // 属性和时间戳在上面已还原（再往后挪了几毫秒），此时再写签名，
                     // 守护进程第一次巡检才不会因为 mtime 对不上白重画一次。
                     WriteCacheSig(cacheIcoPath, ContentSignature(folder));
                 }
-
-                // 记一笔，卸载时才能把这些文件夹还原（否则图标文件删了，
-                // desktop.ini 还指着不存在的路径，文件夹会变成空白图标）。
-                AddMarked(folder);
 
                 return 0;
                 }
@@ -309,6 +317,7 @@ internal static partial class Program
         catch (Exception ex)
         {
             TryLog(ex);
+            ShowFailure("操作未完成，请检查标记清单及文件夹是否被占用。\r\n\r\n" + ex.Message);
             return 99;
         }
     }

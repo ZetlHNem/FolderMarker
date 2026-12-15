@@ -21,8 +21,6 @@ internal static partial class Program
 
         string ioFolder = Io(folder);
         string iniPath = Path.Combine(ioFolder, "desktop.ini");
-        int hr;
-        bool cleared;
 
         using (PathLock(iniPath))
         {
@@ -31,68 +29,60 @@ internal static partial class Program
             // 属性里带着我们加的 System，直接回写就等于没清干净。
             // 原始状态存在 ini 的 [FolderMarkerState] 段里，优先用它。
             FolderState current = FolderState.Capture(ioFolder);
-            bool hadIni = File.Exists(iniPath);
-            if (hadIni)
-            {
-                List<string> snapshot;
-                if (!TryReadIni(iniPath, out snapshot))
-                {
-                    // Do not ask Shell to rewrite an INI whose contents we
-                    // cannot verify, and do not touch its tracking/cache.
-                    return false;
-                }
-            }
-
-            FolderState stored = LoadState(iniPath);
+            // 未标记或已被用户换过的图标不交给 Shell，连目录属性也不改。
+            if (!TrySnapshotIni(iniPath, out _, out var snapshot)) return false;
+            if (!HasMarkerIconLines(snapshot)) return true;
+            FolderState stored = ParseState(snapshot);
             FileAttributes? iniAttrs = CaptureIniAttributes(iniPath);
 
             System.Diagnostics.Stopwatch swStep = System.Diagnostics.Stopwatch.StartNew();
-            hr = ApplyIcon(folder, "");
-            long tApi = swStep.ElapsedMilliseconds;
-
-            if (!CleanAfterClear(iniPath, iniAttrs, stored.PrevIcon))
+            // Shell 可能先删掉 IconResource 甚至整个 INI。直到原图标和用户字段写回并
+            // 校验成功前保留逐字节副本，沿用 .fm_tmp 冲突保护及缺失文件恢复机制。
+            string backup = iniPath + ".fm_tmp";
+            try { File.Copy(iniPath, backup, overwrite: false); }
+            catch (Exception ex) { TryLog(ex); return false; }
+            long tApi;
+            bool committed = false;
+            try
             {
-                return false;
+                ApplyIcon(folder, "");
+                tApi = swStep.ElapsedMilliseconds;
+                if (!CleanAfterClear(iniPath, iniAttrs, stored, snapshot)) return false;
+                if (!TrySnapshotIni(iniPath, out _, out var verified) || HasMarkerIconLines(verified)) return false;
+                if (ReadIconResourceLines(verified) != stored.PrevIcon ||
+                    ReadShellKey(verified, "IconFile") != stored.PrevIconFile ||
+                    ReadShellKey(verified, "IconIndex") != stored.PrevIconIndex) return false;
+                File.Delete(backup);
+                committed = true;
             }
-
-            List<string> verified = new List<string>();
-            if (File.Exists(iniPath))
+            finally
             {
-                if (!TryReadIni(iniPath, out verified))
+                if (!committed)
                 {
-                    return false;
+                    try
+                    {
+                        // 文件仍被占用又没有变化时只丢弃本次备份，不制造多余的恢复冲突。
+                        if (TryReadIni(iniPath, out var now) && System.Linq.Enumerable.SequenceEqual(snapshot, now))
+                            File.Delete(backup);
+                        else File.Move(backup, iniPath, overwrite: true);
+                    }
+                    catch (Exception ex) { TryLog(ex); } // 两份都保留，禁止后续清理误判
+                    KeepInvisible(ioFolder, current, clearing: true);
                 }
             }
 
-            cleared = !HasMarkerIconLines(verified);
-            if (!cleared)
-            {
-                return false;
-            }
-
-            // 合成图标和放进文件夹内的 FolderMarker.ico 都删掉。
-            // 必须放在时间戳还原【之前】——在文件夹里删文件会把
-            // 修改时间刷成现在，先删再还原才干净。
             DeleteTintedIcons(folder);
 
             swStep.Restart();
-            // 三种情况分开处理：
-            //   有原始记录    → 严格还原（只读还只读、系统还系统）
-            //   有 ini 但没记录（旧版本标的）→ 那个 System 是我们加的，抹掉
-            //   连 ini 都没有（从没标记过）→ 原样还原，别动用户属性
-            KeepInvisible(ioFolder, stored.Valid ? stored : current, true, hadIni && !stored.Valid);
+            KeepInvisible(ioFolder, stored.Valid ? stored : current, true, !stored.Valid);
             if (tApi > 80 || swStep.ElapsedMilliseconds > 80)
             {
                 DebugLog("slow clear api=" + tApi + "ms restore=" + swStep.ElapsedMilliseconds + "ms " + folder);
             }
         }
 
-        if (hr != 0)
-        {
-            NotifyFolder(folder);
-        }
-
-        return cleared;
+        NotifyFolder(folder);
+        return true;
     }
 
     /// <summary>
@@ -103,7 +93,7 @@ internal static partial class Program
     private static int RunCleanup()
     {
         List<string> marks;
-        try { marks = ReadCleanupMarks(); }
+        try { marks = ReadMarked(); }
         catch (Exception ex) { TryLog(ex); return 6; }
         int done = 0;
         bool failed = false;
@@ -131,15 +121,7 @@ internal static partial class Program
                 using (PathLock(iniPath))
                 {
                 if (File.Exists(iniPath + ".fm_tmp")) { failed = true; continue; }
-                List<string> snapshot = new List<string>();
-                if (File.Exists(iniPath))
-                {
-                    if (!TryReadIni(iniPath, out snapshot))
-                    {
-                        failed = true;
-                        continue;
-                    }
-                }
+                if (!TrySnapshotIni(iniPath, out _, out var snapshot)) { failed = true; continue; }
 
                 if (!HasMarkerIconLines(snapshot))
                 {
@@ -163,7 +145,7 @@ internal static partial class Program
 
         // Keep shared icon assets; concurrent marks and offline folders may
         // still reference them. Normal orphan collection owns cache deletion.
-        try { if (ReadCleanupMarks().Count > 0) { failed = true; } }
+        try { if (ReadMarked().Count > 0) { failed = true; } }
         catch (Exception ex) { TryLog(ex); failed = true; }
         if (failed)
         {
@@ -172,23 +154,6 @@ internal static partial class Program
 
         DebugLog("cleanup " + done.ToString() + "/" + marks.Count.ToString());
         return failed ? 6 : 0;
-    }
-
-    private static List<string> ReadCleanupMarks()
-    {
-        using (PathLock(MarkedListPath()))
-        {
-            try
-            {
-                var marks = new List<string>();
-                foreach (string line in File.ReadAllLines(Io(MarkedListPath()), Encoding.UTF8))
-                    if (!string.IsNullOrWhiteSpace(line)) marks.Add(line.Trim());
-                return marks;
-            }
-            catch (FileNotFoundException) { return new List<string>(); }
-            catch (DirectoryNotFoundException) { return new List<string>(); }
-            // Access/IO errors must stop uninstall, not look like an empty list.
-        }
     }
 
     /// <summary>
@@ -241,9 +206,9 @@ internal static partial class Program
                 {
                     if (trimmed.StartsWith("IconResource=", StringComparison.OrdinalIgnoreCase))
                     {
-                        // 只改本程序刚写的那条（指向 FolderMarker 目录下 iconName 的绝对路径）
-                        if (trimmed.IndexOf(iconName, StringComparison.OrdinalIgnoreCase) >= 0 &&
-                            trimmed.IndexOf("FolderMarker", StringComparison.OrdinalIgnoreCase) >= 0)
+                        string resource = trimmed.Substring("IconResource=".Length);
+                        if (TryParseMarker(resource, out string actual, out _, out _) &&
+                            actual.Equals(iconName, StringComparison.OrdinalIgnoreCase))
                         {
                             result.Add("IconResource=" + envIcon);
                             wrote = true;
@@ -270,7 +235,7 @@ internal static partial class Program
                 catch { }
             }
 
-            return true;
+            return wrote;
         }
         catch { }
 
@@ -303,6 +268,7 @@ internal static partial class Program
         public DateTime WriteUtc;
         public DateTime AccessUtc;
         public FileAttributes Attributes;
+        public string PrevIconFile, PrevIconIndex;
         public string PrevIcon;      // 标记前用户自己设的文件夹图标（如果有）
 
         /// <summary>
@@ -434,31 +400,17 @@ internal static partial class Program
     /// IconArea_Image（文件夹背景图）之类的东西，整段删会把它们一起干掉。
     /// 收拾干净后如果 ini 空了才删文件，文件属性还原成标记前的样子。
     /// </summary>
-    private static bool CleanAfterClear(string iniPath, FileAttributes? originalAttrs, string prevIcon)
+    private static bool CleanAfterClear(string iniPath, FileAttributes? originalAttrs, FolderState stored, List<string> snapshot)
     {
         iniPath = Io(iniPath);
-
         try
         {
-            if (!File.Exists(iniPath))
-            {
-                return true;
-            }
-
-            // 读失败（共享盘抖动/被占用）时绝不能当成「空文件」——
-            // 否则 hasContent=false 会把用户自己的 desktop.ini 整个删掉。
-            List<string> rawIni;
-            if (!TryReadIni(iniPath, out rawIni)) { return false; }
-
-            List<string> cleaned = StripMarkKeys(rawIni);
-            cleaned = StripSection(cleaned, "FolderMarkerState");
+            // Shell 可能移除整段乃至整个 INI，从调用前已核实的快照恢复用户字段。
+            var cleaned = StripSection(StripMarkKeys(snapshot), "FolderMarkerState");
             cleaned = DropEmptySection(cleaned, ".ShellClassInfo");
-
-            // 用户标记前本来就有自己的文件夹图标 → 还给他
-            if (!string.IsNullOrEmpty(prevIcon))
-            {
-                cleaned = SetIconResource(cleaned, prevIcon);
-            }
+            if (stored.PrevIconIndex != null) cleaned = SetShellKey(cleaned, "IconIndex", stored.PrevIconIndex);
+            if (stored.PrevIconFile != null) cleaned = SetShellKey(cleaned, "IconFile", stored.PrevIconFile);
+            if (!string.IsNullOrEmpty(stored.PrevIcon)) cleaned = SetIconResource(cleaned, stored.PrevIcon);
 
             bool hasContent = false;
             for (int i = 0; i < cleaned.Count; i++)
@@ -480,6 +432,7 @@ internal static partial class Program
             }
             else
             {
+                if (!File.Exists(iniPath)) return true;
                 try
                 {
                     File.SetAttributes(iniPath, FileAttributes.Normal);

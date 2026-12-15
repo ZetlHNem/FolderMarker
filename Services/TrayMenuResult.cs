@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Text;
@@ -14,6 +15,20 @@ namespace FolderMarker.WinUI3.Services
             string directory = Path.Combine(dataDirectory, "runtime", "tray-menu");
             Directory.CreateDirectory(directory);
             return Path.Combine(directory, "result-" + Environment.ProcessId + "-" + Guid.NewGuid().ToString("N") + ".txt");
+        }
+
+        // 菜单命令只带下标。必须与父进程使用同一个有序快照，不能再读变化中的清单。
+        internal static void WriteFolders(string path, List<string> folders) =>
+            File.WriteAllLines(path + ".folders", folders, new UTF8Encoding(false));
+
+        internal static List<string> ReadFolders(string path) =>
+            new List<string>(File.ReadAllLines(path + ".folders", new UTF8Encoding(false, true)));
+
+        internal static void Cleanup(string path)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            try { File.Delete(path); }
+            finally { File.Delete(path + ".folders"); }
         }
 
         internal static void Write(string path, int command)

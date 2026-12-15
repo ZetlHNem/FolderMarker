@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
@@ -185,86 +186,59 @@ namespace FolderMarker.WinUI3
             }
             Nav.SelectedItem = target ?? (NavigationViewItem)Nav.MenuItems[0];
 
-            // 启动时自动检查更新（可在「设置」里关掉）。失败就静默，不打扰启动。
+            // 启动检查可在「常规」关闭。检查失败静默，接受更新后的失败明确提示。
             if (Engine.GetSetting("AutoUpdate", 1) == 1) _ = CheckUpdateOnStartup();
         }
 
-        private async System.Threading.Tasks.Task CheckUpdateOnStartup()
+        private async Task CheckUpdateOnStartup()
         {
-            try
+            await Task.Delay(1800);
+            if (Engine.GetSetting("AutoUpdate", 1) == 1) await CheckUpdateAsync(startup: true);
+        }
+
+        internal async Task CheckUpdateAsync(bool startup = false)
+        {
+            async Task<bool> Confirm(string latest)
             {
-                await System.Threading.Tasks.Task.Delay(1800);
-                bool ok = await System.Threading.Tasks.Task.Run(() => Engine.RunEngine("update", true));
-                if (!ok) return;
-
-                string log = Engine.ReadLogTail("update.log", 6);
-                if (log.IndexOf("（有更新）", StringComparison.Ordinal) < 0) return;
-
                 var dlg = new ContentDialog
                 {
                     XamlRoot = RootGrid.XamlRoot,
                     Title = "发现新版本",
-                    Content = "GitHub 上有新版本，是否现在下载并安装？安装包约 3–50 MB，从 GitHub 下载。",
+                    Content = "最新版本 " + latest + "，是否现在从 GitHub 下载并安装？",
                     PrimaryButtonText = "下载并安装",
                     CloseButtonText = "稍后",
                     DefaultButton = ContentDialogButton.Primary
                 };
-                if (await dlg.ShowAsync() != ContentDialogResult.Primary) return;
-
-                // 同步到设置页：从这里点「下载并安装」时用户可能切到常规页看进度，
-                // 不写状态的话那边按钮/进度条还是「立即检查」。
-                Services.UpdateUiState.Set(2, 0);
-                // 告诉下载子进程别杀掉本窗口：要留着渲染进度，收尾时自己退出。
-                try { Environment.SetEnvironmentVariable("FM_UPDATE_UI_PID", Environment.ProcessId.ToString()); } catch { }
-                using (var cts = new System.Threading.CancellationTokenSource())
-                {
-                    var poll = System.Threading.Tasks.Task.Run(async () =>
-                    {
-                        while (!cts.IsCancellationRequested)
-                        {
-                            try
-                            {
-                                int pct = ReadStartupUpdateProgress();
-                                if (pct >= 0) { Services.UpdateUiState.Set(2, pct); }
-                            }
-                            catch { }
-                            try { await System.Threading.Tasks.Task.Delay(300, cts.Token); } catch { }
-                        }
-                    }, cts.Token);
-
-                    await System.Threading.Tasks.Task.Run(() => Engine.RunEngine("update install", true));
-                    cts.Cancel();
-                    try { await poll; } catch { }
-                }
-                Services.UpdateUiState.Set(3, 100);
-                // 让「下载完成 / 正在退出」有机会渲染出来（下载快时尤其需要）
-                await System.Threading.Tasks.Task.Delay(600);
-                try { Environment.SetEnvironmentVariable("FM_UPDATE_UI_PID", null); } catch { }
-                try { Application.Current.Exit(); } catch { }
+                return await Dialogs.ShowAsync(dlg) == ContentDialogResult.Primary;
             }
-            catch { }
-        }
 
-        /// <summary>从 update.log 尾部取最新「进度: N%」，读不到返回 -1</summary>
-        private static int ReadStartupUpdateProgress()
-        {
-            try
+            var (result, detail) = await UpdateUiState.RunAsync(
+                cmd => Engine.RunEngine(cmd, true), () => Engine.ReadLogTail("update.log", 12), Confirm);
+            string title, message;
+            switch (result)
             {
-                string log = Engine.ReadLogTail("update.log", 12);
-                int pct = -1;
-                foreach (string line in log.Split('\n'))
-                {
-                    int i = line.IndexOf("进度: ", StringComparison.Ordinal);
-                    if (i < 0) { continue; }
-                    string tail = line.Substring(i + 3);
-                    int end = tail.IndexOf('%');
-                    if (end <= 0) { continue; }
-                    int v;
-                    if (int.TryParse(tail.Substring(0, end), out v)) { pct = v; }
-                }
-                return pct;
+                case UpdateResult.Started:
+                    await Task.Delay(600); // 让常规页渲染安装状态，再释放文件锁
+                    Application.Current.Exit();
+                    return;
+                case UpdateResult.InstallFailed:
+                    title = "更新失败";
+                    message = "未能启动安装程序。可稍后重试，或到 GitHub Releases 手动下载安装。\r\n\r\n" + detail;
+                    break;
+                case UpdateResult.CheckFailed when !startup:
+                    title = "检查失败";
+                    message = "无法获取版本信息，请稍后重试。\r\n\r\n" + detail;
+                    break;
+                case UpdateResult.Current when !startup:
+                    title = "已是最新";
+                    message = "没有可用更新。";
+                    break;
+                default: return;
             }
-            catch { return -1; }
+            await Dialogs.ShowAsync(new ContentDialog
+            {
+                XamlRoot = RootGrid.XamlRoot, Title = title, Content = message, CloseButtonText = "知道了"
+            });
         }
 
         private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -397,6 +371,11 @@ namespace FolderMarker.WinUI3
 
             _minSizeWndProc = (hWnd, msg, wParam, lParam) =>
             {
+                if (msg != 0 && msg == ManagerInstance.ShowGeneralMessage)
+                {
+                    DispatcherQueue.TryEnqueue(() => NavigateTo("general"));
+                    return IntPtr.Zero;
+                }
                 if (msg == WM_NCLBUTTONDBLCLK)
                 {
                     try

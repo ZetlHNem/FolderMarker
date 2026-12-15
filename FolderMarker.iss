@@ -11,12 +11,14 @@
 ; 独立入口 Uninstall.exe 随负载复制，打开现有卸载界面；不创建开始菜单卸载快捷方式。
 
 #define MyAppName "文件夹标记"
-#define MyAppVersion "3.0.7"
+#define MyAppVersion "3.0.8"
 
 [Setup]
 AppId={{8F3A5C21-7B4D-4E96-9A1E-2D6C4B8F0A31}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
+VersionInfoVersion={#MyAppVersion}.0
+VersionInfoProductVersion={#MyAppVersion}.0
 AppPublisher=FolderMarker
 ; 解压到一个固定的、Inno 不会自动清理的目录。
 ; 不能用 {tmp}：Inno 退出时会递归删掉自己的临时目录，而那时安装窗口还在跑，

@@ -36,7 +36,7 @@
                         </Grid.ColumnDefinitions>
                         <StackPanel Spacing="2">
                             <TextBlock Text="共享盘扫描间隔（分钟）" FontSize="14" />
-                            <TextBlock Text="守护进程多久扫一次绑定的共享盘根目录（带随机抖动，多台电脑自动错峰）" FontSize="12"
+                            <TextBlock Text="基础间隔会随机错峰；扫描超过 2 秒时，下一轮至少间隔 30 分钟。" TextWrapping="Wrap" FontSize="12"
                                        Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         </StackPanel>
                         <NumberBox x:Name="IntervalBox" Grid.Column="1" Width="120"

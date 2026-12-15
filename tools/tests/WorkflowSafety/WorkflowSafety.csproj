@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <NuGetAudit>false</NuGetAudit>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../../Services/UpdateUiState.cs" Link="UpdateUiState.cs" />
+    <Compile Include="../../../Services/InstallPolicy.cs" Link="InstallPolicy.cs" />
+    <Compile Include="../../../Services/PayloadCopy.cs" Link="PayloadCopy.cs" />
+  </ItemGroup>
+</Project>

@@ -234,6 +234,8 @@ namespace FolderMarker.WinUI3
             ProgressPanel.Visibility = Visibility.Collapsed;
             WelcomePanel.Visibility = Visibility.Collapsed;
             DonePanel.Visibility = Visibility.Visible;
+            DoneIcon.Glyph = "\uE73E";
+            RetryMenuBtn.Visibility = Visibility.Collapsed;
             DoneTitle.Text = "安装完成";
             DoneText.Text = "文件夹标记已安装完成。\n"
                 + "右键文件夹，选择“文件夹标记”即可使用。\n"
@@ -244,6 +246,31 @@ namespace FolderMarker.WinUI3
             PrimaryBtn.Content = "完成";
             PrimaryBtn.IsEnabled = true;
             FooterHint.Text = "已安装到 " + Installer.InstallDir;
+        }
+
+        private void ShowMenuIssue(string message)
+        {
+            App.LogLine("Menu registration failed: " + message);
+            DoneIcon.Glyph = "\uE7BA";
+            DoneTitle.Text = "程序已安装，新版右键菜单未注册";
+            DoneText.Text = message + "\n可点击“重试注册”，或在“显示更多选项”中使用经典菜单。";
+            RetryMenuBtn.Visibility = Visibility.Visible;
+            FooterHint.Text = "";
+        }
+
+        private async void RetryMenu_Click(object sender, RoutedEventArgs e)
+        {
+            if (_working) return;
+            _working = true;
+            PrimaryBtn.IsEnabled = RetryMenuBtn.IsEnabled = false;
+            DoneText.Text = "正在注册新版右键菜单…";
+            string error = await Task.Run(() => Installer.RegisterMenu(Installer.InstallDir, null));
+            _working = false;
+            PrimaryBtn.IsEnabled = RetryMenuBtn.IsEnabled = true;
+            if (error != null) { ShowMenuIssue(error); return; }
+            bool? launch = LaunchAfterInstallCheck.IsChecked;
+            ShowDone();
+            LaunchAfterInstallCheck.IsChecked = launch;
         }
 
         private void ShowError(string message)
@@ -257,6 +284,8 @@ namespace FolderMarker.WinUI3
             WelcomePanel.Visibility = Visibility.Collapsed;
             DonePanel.Visibility = Visibility.Visible;
 
+            DoneIcon.Glyph = "\uE7BA";
+            RetryMenuBtn.Visibility = Visibility.Collapsed;
             DoneTitle.Text = "安装没有完成";
             DoneText.Text = message;
 
@@ -324,12 +353,13 @@ namespace FolderMarker.WinUI3
             {
                 try
                 {
-                    Installer.Install(payload, target, desktopIcon, progress, CancellationToken.None);
+                    string menuError = Installer.Install(payload, target, desktopIcon, progress, CancellationToken.None);
                     App.LogLine("Install returned");
                     _q.TryEnqueue(() =>
                     {
                         App.LogLine("ShowDone: enter");
                         ShowDone();
+                        if (menuError != null) ShowMenuIssue(menuError);
                         App.LogLine("ShowDone: exit");
                     });
                 }

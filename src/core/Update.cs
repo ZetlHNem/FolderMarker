@@ -186,7 +186,7 @@ internal static partial class Program
                 {
                     if (progress != null)
                     {
-                        progress(e.ProgressPercentage,
+                        progress(Math.Min(99, e.ProgressPercentage),
                             string.Format("正在下载 {0}%  ({1:N1} / {2:N1} MB)",
                                 e.ProgressPercentage,
                                 e.BytesReceived / 1048576.0,
@@ -223,14 +223,13 @@ internal static partial class Program
                 { return "下载的不是有效的安装程序"; }
             }
 
-            if (progress != null) { progress(100, "下载完成，正在安装…"); }
-
             Diag("正在退出程序并启动安装器…");
             ProcessStartInfo psi = new ProcessStartInfo(temp);
             psi.Arguments = "/VERYSILENT /NORESTART /MERGETASKS=!desktopicon";
             psi.UseShellExecute = true;
             Process installer = Process.Start(psi);
             if (installer == null) { return "无法启动安装程序"; }
+            progress?.Invoke(100, "已启动安装程序");
 
             // 安装器已启动，此时结束其它 FolderMarker 进程（托盘/守护/旧安装向导），
             // 释放 _setup / 程序目录里 DLL 的文件锁。
@@ -333,8 +332,9 @@ internal static partial class Program
         Diag("当前版本: " + AppVersion);
         Diag("最新版本: " + info.Version + (newer ? "（有更新）" : "（已是最新）"));
         Diag("下载: " + info.DownloadUrl);
-        if (newer && args.Length > 1 && args[1].Equals("install", StringComparison.OrdinalIgnoreCase))
+        if (args.Length > 1 && args[1].Equals("install", StringComparison.OrdinalIgnoreCase))
         {
+            if (!newer) { Diag("未启动安装程序：当前没有可用更新。"); return 3; }
             Diag("开始下载安装包…");
             // UI 通过环境变量告诉下载子进程「这个 PID 别杀」——它是发起更新的窗口，
             // 要留着把进度渲染出来，收尾时自己退出。
@@ -362,7 +362,7 @@ internal static partial class Program
     {
         try
         {
-            string p = Path.Combine(DataDirPath(), "update.log");
+            string p = Path.Combine(DataDir(), "update.log");
             if (File.Exists(p)) { File.Delete(p); }
         }
         catch { }

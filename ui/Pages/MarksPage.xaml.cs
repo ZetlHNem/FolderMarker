@@ -109,6 +109,7 @@ namespace FolderMarker.WinUI3.Pages
         public static string DropColorToken = "red";
 
         private string _lastSignature;
+        private bool _readFailed;
         private bool _operationRunning;
         private bool _restoringSelection;
         private Microsoft.UI.Xaml.DispatcherTimer _timer;
@@ -150,9 +151,9 @@ namespace FolderMarker.WinUI3.Pages
             {
                 if (_operationRunning) return;
                 string sig = MarksSignature();
-                if (sig != _lastSignature) { _lastSignature = sig; LoadMarks(); }
+                if (_readFailed || sig != _lastSignature) { _lastSignature = sig; LoadMarks(); }
             };
-            _timer.Start();
+            this.Loaded += (s, e) => _timer.Start();
             this.Unloaded += (s, e) => { try { _timer.Stop(); } catch { } };
         }
 
@@ -186,8 +187,15 @@ namespace FolderMarker.WinUI3.Pages
 
         private void LoadMarks()
         {
+            _readFailed = !Engine.TryReadMarked(out var paths);
+            if (_readFailed)
+            {
+                CountText.Text = "清单暂时无法读取，正在重试…";
+                EmptyPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
             _all.Clear();
-            foreach (var path in Engine.ReadMarked())
+            foreach (var path in paths)
             {
                 string color = Engine.DescribeIni(path, out string cache);
                 var item = new FolderItem
@@ -642,9 +650,10 @@ namespace FolderMarker.WinUI3.Pages
             };
             if (await Dialogs.ShowAsync(dlg) != ContentDialogResult.Primary) return;
 
-            await System.Threading.Tasks.Task.Run(() => Engine.RemoveDeadEntries(found.Removed));
+            int removed = await System.Threading.Tasks.Task.Run(() => Engine.RemoveDeadEntries(found.Removed));
             LoadMarks();
-            await ShowDialog("已清理", $"移除了 {found.Dead} 个失效条目。");
+            await ShowDialog("清理结果", $"移除了 {removed} 个失效条目。" + (removed < found.Dead
+                ? $"另有 {found.Dead - removed} 个已恢复、不可访问或状态已变化，未清理。" : ""));
         }
 
         /// <summary>撤销选中文件夹的上一次颜色（引擎会读 prev 记录再套回去）。</summary>
@@ -670,7 +679,7 @@ namespace FolderMarker.WinUI3.Pages
             };
             if (await Dialogs.ShowAsync(dlg) != ContentDialogResult.Primary) return;
 
-            bool ok = await System.Threading.Tasks.Task.Run(() => Engine.RunEngine("refresh force", true));
+            bool ok = await System.Threading.Tasks.Task.Run(Engine.RebuildIcons);
             LoadMarks();
 
             var done = new ContentDialog

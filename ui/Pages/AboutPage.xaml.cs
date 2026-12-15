@@ -20,8 +20,8 @@ namespace FolderMarker.WinUI3.Pages
         {
             VerText.Text = "版本 " + EngineVersion();
             BuildText.Text = "界面构建 " + BuildDate();
-            MarkedCount.Text = Engine.ReadMarked().Count.ToString();
-            RootsCount.Text = Engine.ReadRoots().Count.ToString();
+            MarkedCount.Text = Engine.TryReadMarked(out var marks) ? marks.Count.ToString() : "读取失败";
+            RootsCount.Text = Engine.TryReadRoots(out var roots) ? roots.Count.ToString() : "读取失败";
 
             string appDir = AppContext.BaseDirectory.TrimEnd('\\');
             AppPath.Text = appDir;
@@ -95,7 +95,7 @@ namespace FolderMarker.WinUI3.Pages
             if (await Dialogs.ShowAsync(confirm) != ContentDialogResult.Primary) return;
 
             RebuildBtn.IsEnabled = false;
-            bool ok = await Task.Run(() => Engine.RunEngine("refresh force", true));
+            bool ok = await Task.Run(Engine.RebuildIcons);
             RebuildBtn.IsEnabled = true;
             Reload();
             await ShowDialog(ok ? "已重建图标缓存" : "重建失败",

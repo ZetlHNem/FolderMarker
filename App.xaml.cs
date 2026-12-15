@@ -136,7 +136,8 @@ namespace FolderMarker.WinUI3
             // 避免任务栏里堆出好几个「文件夹标记」。
             if (!ManagerInstance.TryAcquire())
             {
-                ManagerInstance.ActivateExisting();
+                ManagerInstance.ActivateExisting(Array.Exists(Environment.GetCommandLineArgs(),
+                    arg => arg.Equals("--page=general", StringComparison.OrdinalIgnoreCase)));
                 return;
             }
 

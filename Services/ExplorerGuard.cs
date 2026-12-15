@@ -25,6 +25,7 @@ namespace FolderMarker.WinUI3.Services
         // 本次安装是否注销过菜单扩展包。注销过的必须在注册回来后重启 Explorer，
         // 否则新版 COM 扩展不会加载；全新安装没注销过则不必打断桌面。
         private static bool _unregisteredThisRun;
+        internal static bool UnregisteredThisRun => _unregisteredThisRun;
 
         /// <summary>
         /// 安装末尾调用：仅当本次注销过菜单扩展包时重启一次 Explorer。
@@ -62,6 +63,7 @@ namespace FolderMarker.WinUI3.Services
             IProgress<InstallProgress> progress,
             Action<string, string, double> report)
         {
+            _unregisteredThisRun = false;
             // ---- 第 1 步：注销菜单扩展包 ----
             report("正在释放菜单扩展…", "注销菜单扩展包", 2);
             bool unregistered = TryUnregisterPackage();
@@ -89,7 +91,7 @@ namespace FolderMarker.WinUI3.Services
             // 不在安装进程里杀 Explorer（实测会卡死）—— 只记录窗口，交给
             // ReloadExplorerIfNeeded 启动的独立 helper 统一重启+恢复。
             // 这里直接返回 true，让安装继续；复制阶段若仍占用会报明确错误。
-            report("正在释放菜单扩展…", "已注销，交给安装后重启", 3);
+            report("正在释放菜单扩展…", unregistered ? "等待文件释放" : "未能注销，将尝试复制", 3);
             return true;
         }
 
@@ -122,6 +124,7 @@ namespace FolderMarker.WinUI3.Services
                     if (p == null) { return false; }
                     // 先异步读再 WaitForExit，避免输出缓冲写满导致死锁。
                     System.Threading.Tasks.Task<string> outTask = p.StandardOutput.ReadToEndAsync();
+                    p.BeginErrorReadLine();
                     if (!p.WaitForExit(60000))
                     {
                         try { p.Kill(); } catch { }

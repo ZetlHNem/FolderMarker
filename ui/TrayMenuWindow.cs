@@ -196,7 +196,7 @@ namespace FolderMarker.WinUI3
             // MenuFlyout 不是 FrameworkElement，没有 RequestedTheme；
             // 托盘是独立进程，设应用级主题后整个弹层（含子菜单）都会跟。
             try { AppTheme.ApplyAppLevel(AppTheme.IsDark(AppTheme.Current)); } catch { }
-            foreach (TrayMenuItem it in global::Program.BuildTrayMenuItemsForTray())
+            foreach (TrayMenuItem it in global::Program.BuildTrayMenuItemsForTray(_resultPath))
             {
                 flyout.Items.Add(Convert(it, flyout));
             }

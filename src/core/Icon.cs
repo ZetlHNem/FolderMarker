@@ -779,7 +779,7 @@ internal static partial class Program
     }
 
 
-    /// <summary>清除标记时顺手删掉这个文件夹的合成图标（各种颜色的都删），以及放进文件夹内的 FolderMarker.ico</summary>
+    /// <summary>只移除程序数据目录中的缓存。文件夹内的同名 ICO 无法验证归属，一律保留。</summary>
     private static void DeleteTintedIcons(string folder)
     {
         try
@@ -799,18 +799,6 @@ internal static partial class Program
 
         // 本机缓存里属于这个文件夹的 ico / 签名 / 状态（缓存不在被标记文件夹里，删它不会刷文件夹时间戳）
         DeleteCacheIcons(folder);
-
-        // 删掉放进文件夹里的那个图标（跨电脑同步用的相对路径图标）
-        try
-        {
-            string local = Io(Path.Combine(Plain(folder), LocalIconName));
-            if (File.Exists(local))
-            {
-                File.SetAttributes(local, FileAttributes.Normal);
-                File.Delete(local);
-            }
-        }
-        catch { }
     }
 
     /// <summary>从 ico/exe/dll 里按尺寸取一张带 alpha 的位图</summary>

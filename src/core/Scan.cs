@@ -24,6 +24,36 @@ internal static partial class Program
     private static TimeSpan _rootScanInterval = TimeSpan.FromMinutes(DefaultRootScanMinutes);
     private static int _rootScanSettingMinutes = -1;
 
+    internal static int RootScanMinutes(int configured, TimeSpan elapsed)
+    {
+        int minutes = Math.Clamp(configured, 1, 120);
+        return elapsed > TimeSpan.FromSeconds(2) ? Math.Max(30, minutes) : minutes;
+    }
+
+    // 管理窗口与守护进程不同进程；只采用当前 PID 和这次设置的实际基础间隔。
+    private static void SaveRootInterval(int configured, int actual)
+    {
+        if (_rootScanSettingMinutes < 0) return;
+        try { File.WriteAllText(Io(WatchPidPath() + ".scan"), $"{Environment.ProcessId},{configured},{actual}"); }
+        catch (Exception ex) { TryLog(ex); }
+    }
+
+    internal static int EffectiveRootMinutes(int pid, int configured)
+    {
+        try
+        {
+            string path = Io(WatchPidPath() + ".scan");
+            if (File.Exists(path))
+            {
+                string[] status = File.ReadAllText(path).Split(',');
+                if (status.Length == 3 && status[0] == pid.ToString() && status[1] == configured.ToString()
+                    && int.TryParse(status[2], out int minutes) && minutes is >= 1 and <= 120) return minutes;
+            }
+        }
+        catch { }
+        return configured;
+    }
+
     private static readonly Random _scanRng = new Random();
     private static readonly object _scanRngLock = new object();
 

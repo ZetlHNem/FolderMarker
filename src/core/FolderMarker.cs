@@ -80,6 +80,17 @@ internal static partial class Program
     [STAThread]
     public static int EngineMain(string[] args)
     {
+        try { return DispatchCommand(args); }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is DecoderFallbackException)
+        {
+            TryLog(ex);
+            DebugLog("命令未完成：" + ex.Message);
+            return 6;
+        }
+    }
+
+    private static int DispatchCommand(string[] args)
+    {
         // 注意：watch 命令只带 1 个参数（安装脚本 / HKCU Run 都是「FolderMarker.exe watch」），
         // 所以这里最少只要求 1 个。早期写成 < 2，导致守护进程每次启动都直接 return 1、
         // 从来没真正跑起来过；用「watch 60」测试时反而被掩盖了。
@@ -125,8 +136,7 @@ internal static partial class Program
 
             // 全盘扫一遍，还原复制/移动出来的副本标记
             case "autodemark":
-                RunAutoDemark(true);
-                return 0;
+                return RunAutoDemark(true);
 
             // 手动清理：递归扫描一个目录，还原副本标记
             case "demark":
@@ -200,7 +210,7 @@ internal static partial class Program
     private static int CmdRefresh(string[] args)
     {
         string root = null;
-        bool force = false;
+        bool force = args.Length == 2 && args[1].Trim().Equals("force", StringComparison.OrdinalIgnoreCase);
         if (args.Length > 2)
         {
             if (args[2].Trim().Equals("force", StringComparison.OrdinalIgnoreCase))
@@ -224,7 +234,8 @@ internal static partial class Program
         {
             if (args[i].Trim().Equals("quiet", StringComparison.OrdinalIgnoreCase)) { quiet = true; }
         }
-        return RunDemark(args.Length > 1 ? args[1] : null, !quiet);
+        Guid? request = args.Length > 3 && Guid.TryParseExact(args[3], "N", out var id) ? id : null;
+        return RunDemark(args.Length > 1 ? args[1] : null, !quiet, request);
     }
 
     /// <summary>watch：后台守护，可选巡检间隔（秒）</summary>

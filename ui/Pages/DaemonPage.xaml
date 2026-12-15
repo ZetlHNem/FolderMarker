@@ -51,7 +51,8 @@
                 <TextBlock Text="副本标记清理" FontSize="16" FontWeight="SemiBold" />
                 <TextBlock FontSize="12" TextWrapping="Wrap"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                           Text="文件夹连着 desktop.ini 一起被复制/移动到别处时，副本会继续显示旧图标。守护进程默认每分钟剪枝扫一次；换机、整理磁盘后也可以在这里全盘扫一遍立即还原。" />
+                           Text="文件夹连着 desktop.ini 一起被复制/移动到别处时，副本会继续显示旧图标。自动清理会检查同级目录，并约每 30 分钟扫描一次本地磁盘。关闭后仍可手动还原。" />
+                <ToggleSwitch x:Name="AutoCleanCopiesSwitch" Header="自动清理副本标记" OnContent="开" OffContent="关" Toggled="AutoCleanCopies_Toggled" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button Content="全盘扫描并还原" Click="DemarkAll_Click" />
                     <Button Content="只清理某个目录…" Click="DemarkFolder_Click" />

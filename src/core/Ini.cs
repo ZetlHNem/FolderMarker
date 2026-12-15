@@ -10,7 +10,9 @@ using System.Text;
 
 internal static partial class Program
 {
-    private static string ReadIconResourceLines(List<string> lines)
+    private static string ReadIconResourceLines(List<string> lines) => ReadShellKey(lines, "IconResource");
+
+    private static string ReadShellKey(List<string> lines, string key)
     {
         bool inSection = false;
         foreach (string line in lines)
@@ -18,8 +20,8 @@ internal static partial class Program
             string text = line.Trim();
             if (text.StartsWith("[") && text.EndsWith("]"))
                 inSection = text.Equals("[.ShellClassInfo]", StringComparison.OrdinalIgnoreCase);
-            else if (inSection && text.StartsWith("IconResource=", StringComparison.OrdinalIgnoreCase))
-                return text.Substring("IconResource=".Length).Trim();
+            else if (inSection && text.StartsWith(key + "=", StringComparison.OrdinalIgnoreCase))
+                return text.Substring(key.Length + 1).Trim();
         }
         return null;
     }
@@ -76,21 +78,9 @@ internal static partial class Program
             return false;
         }
 
-        try
-        {
-            foreach (string line in ReadIni(iniPath))
-            {
-                string trimmed = line.Trim();
-                if (trimmed.StartsWith("IconResource=", StringComparison.OrdinalIgnoreCase) &&
-                    trimmed.IndexOf(icoFileName, StringComparison.OrdinalIgnoreCase) >= 0)
-                {
-                    return true;
-                }
-            }
-        }
-        catch { }
-
-        return false;
+        return TryReadIni(iniPath, out var lines)
+            && TryParseMarker(ReadIconResourceLines(lines), out var actual, out _, out _)
+            && string.Equals(actual, icoFileName, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>desktop.ini 里是否还留着本程序的图标引用</summary>
@@ -107,105 +97,59 @@ internal static partial class Program
 
     private static bool HasMarkerIconLines(List<string> lines)
     {
-        foreach (string line in lines)
-        {
-            string trimmed = line.Trim();
-            if (trimmed.StartsWith("IconResource=", StringComparison.OrdinalIgnoreCase) &&
-                IsOwnIcon(trimmed.Substring("IconResource=".Length).Trim())) return true;
-        }
-        return false;
+        string value = ReadIconResourceLines(lines);
+        if (IsOwnIcon(value)) return true;
+        // 旧版相对路径只有附带有效的恢复记录才认；同名文件本身不能证明归属。
+        string path = IconReferencePath(value);
+        return (path.Equals(LocalIconName, StringComparison.OrdinalIgnoreCase) ||
+                path.Equals(@".\" + LocalIconName, StringComparison.OrdinalIgnoreCase)) && ParseState(lines).Valid;
     }
 
-    /// <summary>
-    /// 把「标记前」的属性 / 时间戳写进 desktop.ini 的 [FolderMarkerState] 段。
-    /// 只写一次：换色时已有的记录不能被后来（已被标记过）的状态覆盖。
-    /// 这比侧车文件稳 —— 文件夹被改名、搬走时记录跟着 ini 一起走。
-    /// </summary>
-    private static bool SaveState(string iniPath, FolderState before, string prevIcon)
+    // 在 Shell 改写 INI 之前捕获原始格式。外部程序重新指定图标后，旧状态不再适用。
+    private static FolderState OriginalState(List<string> lines, FolderState before)
     {
-        try
+        if (HasMarkerIconLines(lines))
         {
-            using (PathLock(iniPath)) { return SaveStateLocked(iniPath, before, prevIcon); }
+            FolderState stored = ParseState(lines);
+            return stored.Valid ? stored : before;
         }
-        catch (IOException ex) { TryLog(ex); return false; }
+        before.PrevIcon = ReadIconResourceLines(lines);
+        before.PrevIconFile = ReadShellKey(lines, "IconFile");
+        before.PrevIconIndex = ReadShellKey(lines, "IconIndex");
+        return before;
     }
 
-    private static bool SaveStateLocked(string iniPath, FolderState before, string prevIcon)
+    private static List<string> WithOriginalState(List<string> lines, FolderState state)
     {
-        if (!before.Valid || !File.Exists(iniPath))
-        {
-            return false;
-        }
-
-        if (LoadState(iniPath).Valid)
-        {
-            return true;
-        }
-
-        try
-        {
-            List<string> lines;
-            if (!TryReadIni(iniPath, out lines))
-            {
-                return false;
-            }
-            List<string> result = StripSection(lines, "FolderMarkerState");
-
-            while (result.Count > 0 && result[result.Count - 1].Trim().Length == 0)
-            {
-                result.RemoveAt(result.Count - 1);
-            }
-
-            if (result.Count > 0)
-            {
-                result.Add("");
-            }
-
-            result.Add(StateSection);
-            result.Add("Attributes=" + ((int)before.Attributes).ToString());
-            result.Add("WriteUtc=" + before.WriteUtc.Ticks.ToString());
-            result.Add("AccessUtc=" + before.AccessUtc.Ticks.ToString());
-            if (!string.IsNullOrEmpty(before.Path))
-            {
-                result.Add("Path=" + before.Path);
-            }
-            if (!string.IsNullOrEmpty(prevIcon))
-            {
-                result.Add("PrevIcon=" + prevIcon);
-            }
-
-            if (!WriteIni(iniPath, result))
-            {
-                return false;
-            }
-
-            try { File.SetAttributes(iniPath, FileAttributes.Hidden | FileAttributes.System); }
-            catch { }
-            return true;
-        }
-        catch { }
-
-        return false;
+        var result = StripSection(lines, "FolderMarkerState");
+        while (result.Count > 0 && result[result.Count - 1].Trim().Length == 0)
+            result.RemoveAt(result.Count - 1);
+        if (result.Count > 0) result.Add("");
+        result.Add(StateSection);
+        result.Add("Attributes=" + (int)state.Attributes);
+        result.Add("WriteUtc=" + state.WriteUtc.Ticks);
+        result.Add("AccessUtc=" + state.AccessUtc.Ticks);
+        if (!string.IsNullOrEmpty(state.Path)) result.Add("Path=" + state.Path);
+        if (!string.IsNullOrEmpty(state.PrevIcon)) result.Add("PrevIcon=" + state.PrevIcon);
+        if (state.PrevIconFile != null) result.Add("PrevIconFile=" + state.PrevIconFile);
+        if (state.PrevIconIndex != null) result.Add("PrevIconIndex=" + state.PrevIconIndex);
+        return result;
     }
 
-    private static FolderState LoadState(string iniPath)
+    private static FolderState LoadState(string iniPath) => ParseState(ReadIni(iniPath));
+
+    private static FolderState ParseState(List<string> lines)
     {
         FolderState state = new FolderState();
-
         try
         {
-            if (!File.Exists(iniPath))
-            {
-                return state;
-            }
-
             bool inSection = false;
             int attrs = -1;
             long write = 0, access = 0;
             string prevIcon = null;
             string ownerPath = null;
 
-            foreach (string line in ReadIni(iniPath))
+            foreach (string line in lines)
             {
                 string trimmed = line.Trim();
 
@@ -245,6 +189,8 @@ internal static partial class Program
                 {
                     prevIcon = value;
                 }
+                else if (key.Equals("PrevIconFile", StringComparison.OrdinalIgnoreCase)) state.PrevIconFile = value;
+                else if (key.Equals("PrevIconIndex", StringComparison.OrdinalIgnoreCase)) state.PrevIconIndex = value;
                 else if (key.Equals("Path", StringComparison.OrdinalIgnoreCase))
                 {
                     ownerPath = value;
@@ -320,7 +266,7 @@ internal static partial class Program
                 if (t.StartsWith("Path=", StringComparison.OrdinalIgnoreCase)) { hasPath = true; break; }
             }
 
-            if (!hasState || hasPath) { return; }
+            if (!hasState || hasPath || !HasMarkerIconLines(lines)) { return; }
 
             string full;
             try { full = Path.GetFullPath(Plain(folder)); }
@@ -471,11 +417,12 @@ internal static partial class Program
                     string ini = Path.Combine(d, "desktop.ini");
                     if (!File.Exists(ini)) { continue; }
 
-                    string owner;
-                    if (!IsForeignMark(d, ini, out owner)) { continue; }
-
-                    DebugLog("revert copy: " + d + " <- 原路径 " + owner);
-                    EngineMain(new string[] { "clear", "none", Plain(d), "quiet" });
+                    using (PathLock(ini))
+                    {
+                        if (!HasMarkerIcon(ini) || !IsForeignMark(d, ini, out string owner)) continue;
+                        if (EngineMain(new string[] { "clear", "none", Plain(d), "quiet" }) == 0)
+                            DebugLog("revert copy: " + d + " <- 原路径 " + owner);
+                    }
                 }
                 catch { }
             }
@@ -483,97 +430,55 @@ internal static partial class Program
         catch { }
     }
 
-    /// <summary>读 desktop.ini 里用户自己设的文件夹图标（不是本程序写的那些）</summary>
-    private static string ExtractIconResource(string iniPath)
+    private static string IconReferencePath(string value)
     {
-        try
-        {
-            bool inSection = false;
-
-            foreach (string line in ReadIni(iniPath))
-            {
-                string trimmed = line.Trim();
-
-                if (trimmed.StartsWith("[") && trimmed.EndsWith("]"))
-                {
-                    inSection = trimmed.Equals("[.ShellClassInfo]", StringComparison.OrdinalIgnoreCase);
-                    continue;
-                }
-
-                if (!inSection ||
-                    !trimmed.StartsWith("IconResource=", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
-
-                string value = trimmed.Substring("IconResource=".Length).Trim();
-                if (value.Length == 0 || IsOwnIcon(value))
-                {
-                    return null;
-                }
-
-                return value;
-            }
-        }
-        catch { }
-
-        return null;
+        string path = (value ?? "").Trim().Replace('/', '\\');
+        int comma = path.LastIndexOf(',');
+        if (comma >= 0 && int.TryParse(path.Substring(comma + 1), out _)) path = path.Substring(0, comma);
+        return path.Trim().Trim('"');
     }
 
-    /// <summary>
-    /// 这个 IconResource 是不是我们自己写的。
-    /// 四种来源：① %LOCALAPPDATA%\FolderMarker\...（icons 纯色 / cache 合成）；
-    /// ② 塞进文件夹内的 FolderMarker.ico（旧版本）；③ custom\&lt;hash&gt;-&lt;color&gt;.ico（旧版本）；
-    /// ④ 本机绝对路径形式的 cache 图标（shell 写入、还没改写成环境变量时）。
-    /// 判错后果很严重 —— 会把我们自己的成品当成"用户原图标"再染一遍。
-    /// </summary>
-    private static bool IsOwnIcon(string value)
+    private static bool IsOwnIcon(string value) => TryParseMarker(value, out _, out _, out _);
+
+    // 清除、巡检、共享盘导入和 UI 统一按完整目录和文件名识别，不能只匹配 icons\red.ico 后缀。
+    private static bool TryParseMarker(string value, out string name, out string color, out bool cache)
     {
-        if (string.IsNullOrEmpty(value))
+        name = color = null;
+        cache = false;
+        string path = IconReferencePath(value);
+        int slash = path.LastIndexOf('\\');
+        if (slash <= 0 || !path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase)) return false;
+        string dir = Plain(path.Substring(0, slash));
+        string file = path.Substring(slash + 1);
+        if (file.Length <= 4) return false;
+        string token = file.Substring(0, file.Length - 4).ToLowerInvariant();
+        const StringComparison cmp = StringComparison.OrdinalIgnoreCase;
+        bool InData(string subdir) => dir.Equals(@"%LOCALAPPDATA%\FolderMarker\" + subdir, cmp)
+            || dir.Equals(Path.Combine(DataDirPath(), subdir), cmp);
+        bool hashed = InData("cache") || InData("custom");
+        if (hashed)
         {
-            return false;
+            int dash = token.IndexOf('-');
+            if (dash != 8 && dash != 16) return false;
+            for (int i = 0; i < dash; i++) if (!Uri.IsHexDigit(token[i])) return false;
+            token = token.Substring(dash + 1);
+            if (Array.IndexOf(ValidColors, token) < 0 && !IsCustomToken(token) &&
+                !FolderMarker.WinUI3.Services.CustomIconImage.IsToken(token)) return false;
         }
-
-        // ① 环境变量路径（当前方案）：%LOCALAPPDATA%\FolderMarker\icons\<color>.ico
-        //    两台电脑各自展开到自己的安装目录，所以也算「我们的图标」
-        if (value.IndexOf("%LOCALAPPDATA%", StringComparison.OrdinalIgnoreCase) >= 0 &&
-            value.IndexOf("FolderMarker", StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            return true;
-        }
-
-        // ①b 绝对路径形式的缓存图标（shell 刚写入、还没改写成环境变量时）
-        if (value.IndexOf("FolderMarker\\cache\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
-            value.IndexOf("FolderMarker/cache/", StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            return true;
-        }
-
-        // ② 旧版本塞进文件夹内的 FolderMarker.ico（保留识别，便于清除旧标记）
-        if (value.IndexOf(LocalIconName, StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            return true;
-        }
-
-        string custom = CustomIconDir() + Path.DirectorySeparatorChar;
-        if (value.IndexOf(custom, StringComparison.OrdinalIgnoreCase) >= 0)
-        {
-            return true;
-        }
-
-        string mark = "icons" + Path.DirectorySeparatorChar;
-        foreach (string color in ValidColors)
-        {
-            if (value.IndexOf(mark + color + ".ico", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return true;
-            }
-        }
-
-        return false;
+        else if ((!InData("icons") && !dir.Equals(Path.Combine(AppContext.BaseDirectory, "icons"), cmp))
+            || Array.IndexOf(ValidColors, token) < 0) return false;
+        name = file;
+        color = token;
+        cache = hashed;
+        return true;
     }
 
     private static List<string> SetIconResource(List<string> lines, string iconValue)
+    {
+        return SetShellKey(lines, "IconResource", iconValue);
+    }
+
+    private static List<string> SetShellKey(List<string> lines, string key, string value)
     {
         List<string> result = new List<string>(lines);
         int header = -1;
@@ -590,7 +495,7 @@ internal static partial class Program
 
         if (header >= 0)
         {
-            result.Insert(header + 1, "IconResource=" + iconValue);
+            result.Insert(header + 1, key + "=" + value);
         }
         else
         {
@@ -599,7 +504,7 @@ internal static partial class Program
                 result.Add("");
             }
             result.Add("[.ShellClassInfo]");
-            result.Add("IconResource=" + iconValue);
+            result.Add(key + "=" + value);
         }
 
         return result;

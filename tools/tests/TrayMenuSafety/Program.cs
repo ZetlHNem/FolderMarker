@@ -40,6 +40,22 @@ internal static class Program
                 TrayMenuResult.Write(missing, 1);
                 Check(TrayMenuResult.Read(missing) == 1);
             });
+            Test("live list reorder cannot redirect an open menu to a different folder", () =>
+            {
+                var folders = new List<string> { @"C:\甲\same", @"C:\乙\same" };
+                TrayMenuResult.WriteFolders(path, folders);
+                folders.Reverse();
+                TrayMenuResult.Write(path, 1001);
+                Check(TrayMenuResult.ReadFolders(path)[TrayMenuResult.Read(path) - 1000] == @"C:\乙\same");
+                TrayMenuResult.Cleanup(path);
+                Check(!File.Exists(path) && !File.Exists(path + ".folders"));
+            });
+            Test("a lost snapshot does not return the latest list", () =>
+            {
+                try { TrayMenuResult.ReadFolders(path); }
+                catch (FileNotFoundException) { return; }
+                throw new Exception("missing snapshot accepted");
+            });
             Test("all root commands and folder selection IDs round-trip", () =>
             {
                 foreach (int command in new[] { 1, 2, 3, 4, 5, 6, 7, 8, 1000, 1050 })

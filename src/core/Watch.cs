@@ -181,23 +181,10 @@ internal static partial class Program
             {
                 System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
                 int added = 0;
-                bool scannedNetworkRoot = false;
-
                 foreach (string r in roots)
                 {
-                    // 断了的共享盘不扫：扫也扫不出来，只会白等超时。
-                    // 必须用 IsNetworkPath 而不是 IsUncPath —— 映射盘符（Z:\...）的
-                    // IsUncPath 返回 false，会被当成普通本地盘递归扫；网络盘掉线时
-                    // 每次访问都等超时，表现为进程持续读写磁盘、CPU 空转。
-                    bool isNet = IsNetworkPath(r);
-                    if (isNet && !ShareReachable(ShareRoot(r) ?? r))
-                    {
-                        DebugLog("root scan skip: 共享盘不可达 " + r);
-                        continue;
-                    }
-                    if (isNet) { scannedNetworkRoot = true; }
-
-                    foreach (string f in ScanMarkedFolders(r))
+                    if (!TryScanMarkedFolders(r, out var found)) continue;
+                    foreach (string f in found)
                     {
                         if (!folders.ContainsKey(f))
                         {
@@ -211,12 +198,10 @@ internal static partial class Program
                 sw.Stop();
                 int configured = _rootScanSettingMinutes > 0
                     ? _rootScanSettingMinutes : DefaultRootScanMinutes;
-                // 慢根保护优先：单次超过 2 秒就拉到 30 分钟，不让用户设的小值压垮大共享盘。
-                // 扫了网络盘也直接按 30 分钟算：递归枚举共享盘（最多两万个目录）的元数据开销
-                // 远高于本地盘，而共享盘上的标记变化本来就很慢，一分钟一刷纯属浪费 IO。
-                _rootScanInterval = (sw.Elapsed > TimeSpan.FromSeconds(2) || scannedNetworkRoot)
-                    ? TimeSpan.FromMinutes(30)
-                    : TimeSpan.FromMinutes(Math.Max(1, configured));
+                // 只对实际耗时的扫描限速；不能把用户设的 60/120 分钟缩短为 30 分钟。
+                int actual = RootScanMinutes(configured, sw.Elapsed);
+                _rootScanInterval = TimeSpan.FromMinutes(actual);
+                SaveRootInterval(configured, actual);
                 TimeSpan delay = NextRootScanDelay();
                 _nextRootScanAt = DateTime.UtcNow + delay;
 
@@ -234,6 +219,7 @@ internal static partial class Program
 
         // 自动规则：先按规则把颜色改到位，再走正常巡检渲染
         List<AutoRule> autoRules = ReadRules();
+        bool autoCleanCopies = GetSettingInt("AutoCleanCopies", 1) != 0;
 
         foreach (string f in folders.Keys)
         {
@@ -332,7 +318,7 @@ internal static partial class Program
                 else { skipped++; }
 
                 // 复制检测：同级目录里如果有「别的路径」的标记，按策略还原
-                TryRevertForeignCopies(f);
+                if (autoCleanCopies) TryRevertForeignCopies(f);
 
                 // 纯色标记还有一份「上次看到的 mtime / 上次失败的签名」状态文件，别被当成孤儿删掉
                 if (!isCache)
@@ -345,6 +331,7 @@ internal static partial class Program
 
         if (ghosts.Count > 0)
         {
+            int removed = 0;
             foreach (string g in ghosts)
             {
                 try
@@ -353,17 +340,15 @@ internal static partial class Program
                     using (PathLock(ini))
                     {
                         if (File.Exists(ini + ".fm_tmp")) { skipped++; continue; }
-                        List<string> snapshot;
-                        if (File.Exists(ini) && (!TryReadIni(ini, out snapshot) || HasMarkerIconLines(snapshot)))
+                        if (!TrySnapshotIni(ini, out _, out var snapshot) || HasMarkerIconLines(snapshot))
                         { skipped++; continue; }
                         if (!Directory.Exists(Io(g))) { skipped++; continue; }
-                        RemoveMarked(g);
-                        DeleteCacheIcons(g);
+                        if (RemoveMarked(g)) { DeleteCacheIcons(g); removed++; }
                     }
                 }
                 catch { skipped++; }
             }
-            DebugLog("ghost cleanup: 移除 " + ghosts.Count.ToString() + " 个已不再标记的条目");
+            DebugLog("ghost cleanup: 移除 " + removed.ToString() + " 个已不再标记的条目");
         }
 
         if (skipped > 0)
@@ -375,7 +360,12 @@ internal static partial class Program
         // 这时候做回收会把还能用的图标当孤儿删掉，等它恢复再清。
         if (skipped == 0)
         {
-            SweepCache(live, force);
+            // 巡检期间可能有新条目录入。只在清单仍完整且没有漏扫项时回收。
+            using (PathLock(MarkedListPath()))
+            {
+                if (ReadMarked().TrueForAll(p => folders.ContainsKey(Plain(p)))) SweepCache(live, force);
+                else DebugLog("cache sweep: 清单已变化，跳过本轮回收");
+            }
         }
         else
         {
@@ -475,37 +465,30 @@ internal static partial class Program
 
     /// <summary>防止有人把整个盘当根 import，最多扫这么多目录（正常共享盘几百到几千个）</summary>
     private const int MaxScanDirs = 20000;
-    private static int _scanDirCount;
-
-    /// <summary>递归扫一个根目录，找出 desktop.ini 里带本程序标记的文件夹（另一台电脑导入用）</summary>
-    private static List<string> ScanMarkedFolders(string root)
+    private static bool TryScanMarkedFolders(string root, out List<string> found)
     {
-        List<string> found = new List<string>();
-
-        if (IsNetworkPath(root))
+        found = new List<string>();
+        try
         {
-            // 同根扫描：映射盘符也算网络盘，掉线时直接放弃，别递归等超时。
-            string share = ShareRoot(root) ?? root;
-            if (!ShareReachable(share))
+            if (IsNetworkPath(root) && !ShareReachable(ShareRoot(root) ?? root))
             {
                 DebugLog("scan skip: 共享盘不可达 " + root);
-                return found;
+                return false;
             }
+            int scanned = 0;
+            ScanDir(Io(Plain(root)), 0, 8, found, ref scanned);
+            return true;
         }
-
-        _scanDirCount = 0;
-        try { ScanDir(Io(Plain(root)), 0, 8, found); }
-        catch { }
-        return found;
+        catch (Exception ex)
+        {
+            DebugLog("scan failed: " + root + " " + ex.Message);
+            return false;
+        }
     }
 
-    private static void ScanDir(string dir, int depth, int maxDepth, List<string> found)
+    private static void ScanDir(string dir, int depth, int maxDepth, List<string> found, ref int scanned)
     {
-        if (depth > maxDepth || ++_scanDirCount > MaxScanDirs)
-        {
-            return;
-        }
-
+        if (depth > maxDepth || ++scanned > MaxScanDirs) return;
         try
         {
             string ini = Path.Combine(dir, "desktop.ini");
@@ -532,18 +515,22 @@ internal static partial class Program
                     continue;
                 }
 
-                ScanDir(sub, depth + 1, maxDepth, found);
+                ScanDir(sub, depth + 1, maxDepth, found, ref scanned);
             }
         }
-        catch { }
+        // 根目录不能枚举时导入必须失败；部分子目录无权限时保留可读的结果。
+        catch (Exception ex) when (depth > 0 && (ex is IOException || ex is UnauthorizedAccessException))
+        {
+            DebugLog("scan skip: " + dir + " " + ex.Message);
+        }
     }
 
     /// <summary>
     /// 手动清理：递归扫描一个目录，把「复制/移动出来的副本标记」还原成普通文件夹。
     /// 共享盘路径跳过（那里是跨电脑同步，不能当副本清掉）。
-    /// 结果写 demark_result.txt（第一行=扫描到的标记数，第二行=还原数），供界面显示。
+    /// 结果依次为扫描数、成功数、目录、失败数。无请求编号的旧 CLI 仍写 demark_result.txt。
     /// </summary>
-    private static int RunDemark(string root, bool showResult)
+    private static int RunDemark(string root, bool showResult, Guid? request = null)
     {
         if (string.IsNullOrEmpty(root))
         {
@@ -560,8 +547,8 @@ internal static partial class Program
             return 2;
         }
 
-        List<string> found = ScanMarkedFolders(norm);
-        int n = 0;
+        if (!TryScanMarkedFolders(norm, out var found)) return 2;
+        int n = 0, failed = 0;
 
         foreach (string f in found)
         {
@@ -571,35 +558,37 @@ internal static partial class Program
                 if (IsNetworkPath(f)) { continue; }
 
                 string ini = Path.Combine(Io(f), "desktop.ini");
-                string owner;
-                if (!IsForeignMark(f, ini, out owner)) { continue; }
-
-                EngineMain(new string[] { "clear", "none", f, "quiet" });
-                n++;
-                DebugLog("demark: " + f + " <- " + owner);
+                using (PathLock(ini))
+                {
+                    if (!HasMarkerIcon(ini) || !IsForeignMark(f, ini, out string owner)) continue;
+                    if (EngineMain(new[] { "clear", "none", f, "quiet" }) != 0)
+                    {
+                        failed++;
+                        DebugLog("demark: 未能还原 " + f);
+                        continue;
+                    }
+                    n++;
+                    DebugLog("demark: " + f + " <- " + owner);
+                }
             }
-            catch { }
+            catch (Exception ex) { failed++; TryLog(ex); }
         }
 
-        DebugLog("demark: 扫描 " + found.Count.ToString() +
-                 " 个标记，还原 " + n.ToString() + " 个副本（根 " + norm + "）");
-
+        string summary = $"扫描到 {found.Count} 个标记，还原 {n} 个副本，失败 {failed} 个，跳过 {found.Count - n - failed} 个。";
+        DebugLog("demark: " + summary + " " + norm);
         try
         {
-            File.WriteAllLines(Path.Combine(DataDirPath(), "demark_result.txt"),
-                new string[] { found.Count.ToString(), n.ToString(), norm },
+            File.WriteAllLines(DemarkResultPath(request),
+                new string[] { found.Count.ToString(), n.ToString(), norm, failed.ToString() },
                 new UTF8Encoding(false));
         }
-        catch { }
+        catch (Exception ex) { TryLog(ex); return 6; }
 
         if (showResult)
         {
             try
             {
-                string msg = n > 0
-                    ? "扫描到 " + found.Count.ToString() + " 个标记，还原了 " + n.ToString()
-                      + " 个从别处复制/移动来的副本。\r\n\r\n" + norm
-                    : "扫描到 " + found.Count.ToString() + " 个标记，没有发现复制/移动来的副本。\r\n\r\n" + norm;
+                string msg = summary + "\r\n\r\n" + norm;
 #if FM_WINUI3
                 NativeMessageBox(msg, "文件夹标记", 0x00000040);   // MB_ICONINFORMATION
 #else
@@ -609,7 +598,34 @@ internal static partial class Program
             catch { }
         }
 
-        return 0;
+        return failed == 0 ? 0 : 6;
+    }
+
+    private static string DemarkResultPath(Guid? request) => Path.Combine(DataDir(),
+        request.HasValue ? $"demark_result-{request.Value:N}.txt" : "demark_result.txt");
+
+    // 两个入口可能同时清理同一目录。每次独占一个结果文件，绝不展示前一次的统计。
+    internal static (bool Ok, string Message) DemarkAndReadResult(string folder, Func<string, bool> run)
+    {
+        Guid request = Guid.NewGuid();
+        string path = null;
+        try
+        {
+            path = DemarkResultPath(request);
+            bool ok = run(request.ToString("N"));
+            string[] r = File.ReadAllLines(path, Encoding.UTF8);
+            if (r.Length == 4 && SamePath(r[2], folder) && int.TryParse(r[0], out int found) && found >= 0
+                && int.TryParse(r[1], out int restored) && restored >= 0 && int.TryParse(r[3], out int failed)
+                && failed >= 0 && (long)restored + failed <= found)
+            {
+                ok &= failed == 0;
+                string title = ok ? "扫描完成。" : "未全部完成，请检查文件占用和 refresh.log。";
+                return (ok, $"{title}\n扫描到 {found} 个标记，还原 {restored} 个副本，失败 {failed} 个，跳过 {found - restored - failed} 个。\n{r[2]}");
+            }
+        }
+        catch (Exception ex) { TryLog(ex); }
+        finally { try { if (path != null) File.Delete(path); } catch (Exception ex) { TryLog(ex); } }
+        return (false, "无法确认本次清理结果，请检查目录是否可访问，或查看 refresh.log。");
     }
 
     private static DateTime _lastAutoDemark = DateTime.MinValue;
@@ -659,16 +675,16 @@ internal static partial class Program
     /// 只读目录项和 desktop.ini，不读文件内容；跳过系统/隐藏/依赖目录；
     /// 不用父目录 mtime 剪掉子树：深层复制并不会更新祖先的 mtime。
     /// </summary>
-    private static void RunAutoDemark(bool force)
+    private static int RunAutoDemark(bool force)
     {
-        if (!force && GetSettingInt("AutoCleanCopies", 1) == 0) { return; }
+        if (!force && GetSettingInt("AutoCleanCopies", 1) == 0) { return 0; }
 
         LoadAutoDemarkStamp();
         // Full bounded traversal is needed for deep copies; throttle disk work.
-        if (!force && DateTime.UtcNow - _lastAutoDemark < TimeSpan.FromMinutes(30)) { return; }
+        if (!force && DateTime.UtcNow - _lastAutoDemark < TimeSpan.FromMinutes(30)) { return 0; }
 
         DateTime started = DateTime.UtcNow;
-        int scanned = 0, reverted = 0;
+        int scanned = 0, reverted = 0, failed = 0;
         System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
 
         try
@@ -678,22 +694,23 @@ internal static partial class Program
                 try
                 {
                     if (di.DriveType != DriveType.Fixed || !di.IsReady) { continue; }
-                    DemarkWalk(di.RootDirectory.FullName, 0, 8, ref scanned, ref reverted);
+                    DemarkWalk(di.RootDirectory.FullName, 0, 8, ref scanned, ref reverted, ref failed);
                 }
-                catch { }
+                catch (Exception ex) { failed++; TryLog(ex); }
             }
         }
-        catch (Exception ex) { TryLog(ex); }
+        catch (Exception ex) { failed++; TryLog(ex); }
 
         sw.Stop();
         _lastAutoDemark = started;
         SaveAutoDemarkStamp();
 
-        if (reverted > 0 || sw.ElapsedMilliseconds > 2000)
+        if (force || failed > 0 || reverted > 0 || sw.ElapsedMilliseconds > 2000)
         {
             DebugLog("auto demark: 扫描 " + scanned.ToString() + " 个目录，还原 "
-                + reverted.ToString() + " 个副本，用时 " + sw.ElapsedMilliseconds.ToString() + "ms");
+                + reverted.ToString() + " 个副本，失败 " + failed + " 个，用时 " + sw.ElapsedMilliseconds.ToString() + "ms");
         }
+        return failed == 0 ? 0 : 6;
     }
 
     /// <summary>另一台电脑：导入共享盘上别人标好的文件夹，并立刻生成自己的缓存 ico</summary>
@@ -708,13 +725,11 @@ internal static partial class Program
         // 免得存进 roots.txt 后扫盘和比较路径时对不上。
         string normRoot;
         try { normRoot = Path.GetFullPath(root); }
-        catch { normRoot = root; }
+        catch (Exception ex) { TryLog(ex); return 2; }
 
-        // 记住这个共享盘根：以后守护进程会定期扫它，对方新标的文件夹自动跟上，
-        // 不需要再手动 import 第二次。
+        // 未绑定的目录只有在根目录可枚举后才保存。离线的已绑定根保留供以后重试。
+        if (!TryScanMarkedFolders(normRoot, out var found)) return 2;
         AddRoot(normRoot);
-
-        List<string> found = ScanMarkedFolders(normRoot);
         foreach (string f in found)
         {
             AddMarked(f);
@@ -851,6 +866,7 @@ internal static partial class Program
             }
             finally
             {
+                try { File.Delete(Io(WatchPidPath() + ".scan")); } catch { }
                 try { File.Delete(Io(WatchPidPath())); }
                 catch { }
             }

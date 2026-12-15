@@ -479,8 +479,10 @@ internal static partial class Program
                     // 异步：启动菜单进程后立刻返回，消息循环继续跑，
                     // 鼠标光标不会因为等子进程而转圈。结果由 WM_TRAYMENU_DONE 送回来。
                     try { ShowTrayMenuAsync(hWnd); }
-                    catch
+                    catch (Exception ex)
                     {
+                        TryLog(ex);
+                        CleanupTrayMenuResult();
                         _trayMenuBusy = false;
                         _trayMenuIgnoreUntilMs = Environment.TickCount64 + 400;
                     }
@@ -491,7 +493,7 @@ internal static partial class Program
                 }
                 else if (evt == NIN_BALLOONUSERCLICK)
                 {
-                    OpenManager("--page=about");
+                    OpenManager("--page=general");
                 }
                 return IntPtr.Zero;
 
@@ -556,7 +558,7 @@ internal static partial class Program
 
     private static readonly int _taskbarCreatedMsg = unchecked((int)RegisterWindowMessageW("TaskbarCreated"));
 
-    /// <summary>托盘常驻时的更新提示：气泡点一下跳到「关于」页，不擅自下载安装。</summary>
+    /// <summary>托盘常驻时的更新提示：气泡点一下跳到「常规」页，不擅自下载安装。</summary>
     private static void CheckTrayUpdate()
     {
         try
@@ -691,7 +693,8 @@ internal static partial class Program
     private static void StartWinUiMenuAsync(IntPtr owner, POINT clickPt, List<string> marked)
     {
         _trayMenuMarked = marked;
-        _trayMenuResultPath = TrayMenuResult.CreatePath(DataDirPath());
+        string result = _trayMenuResultPath = TrayMenuResult.CreatePath(DataDirPath());
+        TrayMenuResult.WriteFolders(result, marked);
 
         var psi = new ProcessStartInfo(SelfExePath(),
             "traymenu \"" + _trayMenuResultPath + "\" " + clickPt.X + " " + clickPt.Y)
@@ -705,8 +708,8 @@ internal static partial class Program
         proc.Exited += (s, e) =>
         {
             int cmd = 0;
-            try { cmd = TrayMenuResult.Read(_trayMenuResultPath); }
-            catch { }
+            try { cmd = TrayMenuResult.Read(result); }
+            catch (Exception ex) { TryLog(ex); }
             try { PostMessageW(owner, WM_TRAYMENU_DONE, (IntPtr)cmd, IntPtr.Zero); }
             catch { }
             _trayMenuProc = null;
@@ -740,7 +743,7 @@ internal static partial class Program
         _trayMenuMarked = null;
         string path = _trayMenuResultPath;
         _trayMenuResultPath = null;
-        try { if (path != null && File.Exists(path)) { File.Delete(path); } }
+        try { TrayMenuResult.Cleanup(path); }
         catch (Exception ex) { TryLog(ex); }
     }
 
@@ -797,7 +800,7 @@ internal static partial class Program
         //                   └ 打开管理（单独一组）             └ 退出（单独一组）
         items.Add(TrayMenuItem.Sep());
         // 有新版本时在「打开管理」上方插一条更新提示（下载箭头 + 发现新版本 X），
-        // 点击行为和气泡一致：打开管理台（到「关于」页检查/安装），不擅自下载。
+        // 点击行为和气泡一致：打开管理台（到「常规」页检查/安装），不擅自下载。
         try
         {
             string vf = Path.Combine(DataDirPath(), "update_available.txt");
@@ -826,19 +829,18 @@ internal static partial class Program
     /// 代价是几百毫秒的启动时间，换来与主控制台完全一致的菜单观感。
     /// </summary>
 
-    /// <summary>给 traymenu 子进程用：自己读当前状态并构建同一份菜单项。</summary>
-    internal static List<TrayMenuItem> BuildTrayMenuItemsForTray()
+    internal static List<TrayMenuItem> BuildTrayMenuItemsForTray(string resultPath)
     {
         var marked = new List<string>();
         try
         {
-            foreach (string p in ReadMarked())
-            {
-                string t = Plain(p.Trim());
-                if (t.Length > 0) { marked.Add(t); }
-            }
+            // 独立启动的菜单探针没有父进程；正常托盘请求丢失快照时不再提供下标命令。
+            if (!string.IsNullOrEmpty(resultPath) && Path.GetFileName(resultPath).StartsWith("result-", StringComparison.Ordinal))
+                marked = TrayMenuResult.ReadFolders(resultPath);
+            else
+                foreach (string p in ReadMarked()) marked.Add(Plain(p));
         }
-        catch { }
+        catch (Exception ex) { TryLog(ex); }
         return BuildTrayMenuItems(marked, GetSettingInt("Paused", 0) == 1);
     }
 
@@ -897,7 +899,7 @@ internal static partial class Program
                     break;
 
                 case TrayCmdUpdate:
-                    OpenManager("--page=about");
+                    OpenManager("--page=general");
                     break;
 
                 case TrayCmdScan:
@@ -984,19 +986,12 @@ internal static partial class Program
             var sb = new StringBuilder(260);
             if (!SHGetPathFromIDListW(pidl, sb)) { return; }
 
-            EngineMain(new[] { "demark", sb.ToString(), "quiet" });
-
-            string msg = "已完成，详见数据目录的 refresh.log。";
-            try
-            {
-                string[] r = File.ReadAllLines(
-                    Io(Path.Combine(DataDirPath(), "demark_result.txt")), Encoding.UTF8);
-                msg = "扫描到 " + r[0] + " 个标记，还原 " + r[1] + " 个复制/移动来的副本。\r\n\r\n" + r[2];
-            }
-            catch { }
-            MessageBoxW(_trayHwnd, msg, "文件夹标记", 0x00000040);
+            string folder = sb.ToString();
+            var result = DemarkAndReadResult(folder, id =>
+                EngineMain(new[] { "demark", folder, "quiet", id }) == 0);
+            MessageBoxW(_trayHwnd, result.Message, "文件夹标记", result.Ok ? 0x40u : 0x30u);
         }
-        catch { }
+        catch (Exception ex) { TryLog(ex); MessageBoxW(_trayHwnd, "清理失败，请检查日志。", "文件夹标记", 0x30); }
         finally
         {
             if (pidl != IntPtr.Zero) { CoTaskMemFree(pidl); }

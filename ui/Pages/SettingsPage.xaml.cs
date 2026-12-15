@@ -87,7 +87,12 @@ namespace FolderMarker.WinUI3.Pages
 
         private async void ClearAll_Click(object sender, RoutedEventArgs e)
         {
-            int total = Engine.ReadMarked().Count;
+            if (!Engine.TryReadMarked(out var marks))
+            {
+                await ShowDialog("读取失败", "标记清单暂时无法读取，未清除任何标记。");
+                return;
+            }
+            int total = marks.Count;
             if (total == 0)
             {
                 await ShowDialog("没有标记", "当前没有任何已标记的文件夹。");
@@ -108,7 +113,7 @@ namespace FolderMarker.WinUI3.Pages
             var btn = sender as Button;
             if (btn != null) { btn.IsEnabled = false; btn.Content = "清除中…"; }
             bool ok = false;
-            try { ok = await System.Threading.Tasks.Task.Run(() => Engine.ClearAllMarks()); }
+            try { ok = await System.Threading.Tasks.Task.Run(() => Engine.ClearAllMarks(marks)); }
             finally { if (btn != null) { btn.IsEnabled = true; btn.Content = "清除全部标记"; } }
 
             await ShowDialog(ok ? "已清除" : "部分清除失败", ok

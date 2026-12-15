@@ -177,7 +177,7 @@ internal static partial class Program
     {
         using (PathLock(Path.Combine(Io(folder), "desktop.ini")))
         {
-            if (IsImportedFolderIcon(folder)) return false;
+            if (!HasMarkerIcon(Path.Combine(Io(folder), "desktop.ini")) || IsImportedFolderIcon(folder)) return false;
             return EngineMain(new[] { "set", color, folder, "quiet" }) == 0;
         }
     }

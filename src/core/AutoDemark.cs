@@ -7,7 +7,7 @@ internal static partial class Program
 
     // Kept separate so regressions can scan an isolated tree, never a user's drive.
     private static void DemarkWalk(string dir, int depth, int maxDepth,
-        ref int scanned, ref int reverted)
+        ref int scanned, ref int reverted, ref int failed)
     {
         if (depth > maxDepth || scanned >= AutoDemarkMaxDirs) { return; }
         try
@@ -21,13 +21,17 @@ internal static partial class Program
             {
                 using (PathLock(ini))
                 {
-                    if (!File.Exists(ini + ".fm_tmp") && HasMarkerIcon(ini) &&
-                        IsForeignMark(dir, ini, out string owner))
+                    if (HasMarkerIcon(ini) && IsForeignMark(dir, ini, out string owner))
                     {
-                        if (EngineMain(new string[] { "clear", "none", dir, "quiet" }) == 0)
+                        if (!File.Exists(ini + ".fm_tmp") && EngineMain(new string[] { "clear", "none", dir, "quiet" }) == 0)
                         {
                             reverted++;
                             DebugLog("auto demark: " + dir + " <- " + owner);
+                        }
+                        else
+                        {
+                            failed++;
+                            DebugLog("auto demark: 未能还原 " + dir);
                         }
                     }
                 }
@@ -35,7 +39,7 @@ internal static partial class Program
             foreach (string sub in Directory.EnumerateDirectories(Io(dir)))
             {
                 if (SkipAutoDemarkDir(Path.GetFileName(sub))) { continue; }
-                DemarkWalk(sub, depth + 1, maxDepth, ref scanned, ref reverted);
+                DemarkWalk(sub, depth + 1, maxDepth, ref scanned, ref reverted, ref failed);
             }
         }
         catch (Exception ex) { TryLog(ex); }

@@ -26,7 +26,7 @@ namespace FolderMarker.WinUI3.Services
     {
         public const string AppName = "文件夹标记";
         public const string Publisher = "FolderMarker";
-        public const string Version = "3.0.7";
+        public const string Version = "3.0.8";
         public const int ShellExtVer = 25;   // v25: canonical FolderMarker.exe command target
 
         /// <summary>老版本 Inno 生成的卸载项，升级时要摘掉，否则「应用和功能」里会留一条死链。</summary>
@@ -61,15 +61,24 @@ namespace FolderMarker.WinUI3.Services
 
         // ================= 安装 =================
 
-        public static void Install(string payload, string target, bool desktopIcon,
+        // 返回 null 表示全部成功；仅新版菜单失败时保留程序、经典菜单和卸载入口。
+        public static string Install(string payload, string target, bool desktopIcon,
                                    IProgress<InstallProgress> progress, CancellationToken ct)
         {
             // 1. 复制程序文件（占进度的 5% ~ 78%）
             var files = EnumeratePayload(payload).ToList();
-            if (!files.Any(f => string.Equals(Path.GetRelativePath(payload, f), AppIdentity.ExecutableName, StringComparison.OrdinalIgnoreCase)))
-                throw new IOException("安装包缺少 FolderMarker.exe，未修改已安装文件。");
-            if (!files.Any(f => string.Equals(Path.GetRelativePath(payload, f), UninstallEntry.FileName, StringComparison.OrdinalIgnoreCase)))
-                throw new IOException("安装包缺少 Uninstall.exe，未修改已安装文件。");
+            var names = files.Select(f => Path.GetRelativePath(payload, f)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (string required in InstallPolicy.MenuFiles.Append(AppIdentity.ExecutableName).Append(UninstallEntry.FileName))
+                if (!names.Contains(required) || new FileInfo(Path.Combine(payload, required)).Length == 0)
+                    throw new IOException($"安装包缺少或损坏：{required}，未修改已安装文件。");
+
+            // 必须在覆盖文件前判断是否为升级，不能把刚复制的 exe 当成旧安装。
+            bool upgrade = File.Exists(Path.Combine(target, AppIdentity.ExecutableName))
+                || File.Exists(Path.Combine(target, AppIdentity.LegacyProcessName + ".exe"))
+                || File.Exists(Path.Combine(DataDir, AppIdentity.ExecutableName));
+            using (var previous = Registry.CurrentUser.OpenSubKey(UninstallKey))
+            using (var legacy = Registry.CurrentUser.OpenSubKey(OldInnoKey))
+                upgrade |= previous != null || legacy != null;
             var copies = new List<(string Source, string Target)>();
             long total = 0;
             foreach (var f in files)
@@ -86,21 +95,30 @@ namespace FolderMarker.WinUI3.Services
                     copies.Add((ico, Path.Combine(DataDir, "icons", Path.GetFileName(ico))));
                 }
             }
+            ct.ThrowIfCancellationRequested();
             Report(progress, "正在停止运行中的程序…", "", 1);
             KillInstances();
 
-            // 菜单扩展 DLL 被 explorer.exe 加载（COM），必须在复制前释放，
-            // 否则复制阶段会报「文件正在使用」并回滚。
-            string shellDll = Path.Combine(target, "FolderMarker.Shell.dll");
-            ExplorerGuard.ReleaseShellExtension(shellDll, progress,
-                (step, detail, pct) => Report(progress, step, detail, pct));
+            // 首装或缺少旧包的恢复文件时不主动注销；若 DLL 被锁，交给文件事务安全失败。
+            bool canRestore = InstallPolicy.MenuFiles.All(name => File.Exists(Path.Combine(target, name)));
+            if (canRestore && !ExplorerGuard.ReleaseShellExtension(Path.Combine(target, "FolderMarker.Shell.dll"),
+                progress, (step, detail, pct) => Report(progress, step, detail, pct)))
+                throw new OperationCanceledException("已取消释放菜单扩展。");
 
-            Report(progress, "正在复制程序文件…", "0 / " + copies.Count, 5);
-            PayloadCopy.Copy(copies, ct, (index, done) =>
+            InstallPolicy.CopyWithRecovery(() =>
             {
-                int pct = 5 + (int)(75.0 * (total > 0 ? (double)done / total : (double)index / copies.Count));
-                if (index % 8 == 0 || index == copies.Count)
-                    Report(progress, "正在复制程序文件…", index + " / " + copies.Count, pct);
+                Report(progress, "正在复制程序文件…", "0 / " + copies.Count, 5);
+                PayloadCopy.Copy(copies, ct, (index, done) =>
+                {
+                    int pct = 5 + (int)(75.0 * (total > 0 ? (double)done / total : (double)index / copies.Count));
+                    if (index % 8 == 0 || index == copies.Count)
+                        Report(progress, "正在复制程序文件…", index + " / " + copies.Count, pct);
+                });
+            }, canRestore && ExplorerGuard.UnregisteredThisRun, () =>
+            {
+                Report(progress, "正在恢复旧版右键菜单…", "", 0);
+                InstallShellExtension(target, null, restoring: true);
+                ExplorerGuard.ReloadExplorerIfNeeded();
             });
 
             // 3. 老布局清理：2.x 把程序文件直接铺在数据目录里
@@ -109,7 +127,7 @@ namespace FolderMarker.WinUI3.Services
 
             // 4. 注册表：开机自启 + 经典右键菜单
             Report(progress, "正在注册右键菜单…", "", 86);
-            WriteRegistry(target);
+            WriteRegistry(target, upgrade);
 
             // 5. 快捷方式
             Report(progress, "正在创建快捷方式…", "", 88);
@@ -117,8 +135,7 @@ namespace FolderMarker.WinUI3.Services
 
             // 6. 菜单扩展（证书 + sparse 包）
             Report(progress, "正在注册资源管理器菜单…", "证书", 90);
-            try { InstallShellExtension(target, progress); }
-            catch (Exception ex) { Debug.WriteLine("ShellExtension: " + ex.Message); }
+            string menuError = RegisterMenu(target, progress);
 
             // 7. 卸载项
             Report(progress, "正在写入卸载信息…", "", 97);
@@ -130,10 +147,19 @@ namespace FolderMarker.WinUI3.Services
             Report(progress, "正在刷新图标缓存…", "", 99);
             RefreshIconCache();
 
-            // 若本次安装注销过菜单扩展包，重新注册后必须重启 Explorer，
-            // 新版 COM 扩展才会被外壳加载（否则要等用户下次重启才出现菜单）。
-            ExplorerGuard.ReloadExplorerIfNeeded();
-            Report(progress, "安装完成", "", 100);
+            Report(progress, menuError == null ? "安装完成" : "新版右键菜单未注册", menuError ?? "", 100);
+            return menuError;
+        }
+
+        internal static string RegisterMenu(string target, IProgress<InstallProgress> progress)
+        {
+            try
+            {
+                InstallShellExtension(target, progress);
+                ExplorerGuard.ReloadExplorerIfNeeded();
+                return null;
+            }
+            catch (Exception ex) { return ex.Message; }
         }
 
         // ================= 卸载 =================
@@ -298,7 +324,7 @@ namespace FolderMarker.WinUI3.Services
             Thread.Sleep(200);
         }
 
-        private static void WriteRegistry(string dir)
+        private static void WriteRegistry(string dir, bool upgrade)
         {
             string exe = Path.Combine(dir, AppIdentity.ExecutableName);
             string icons = Path.Combine(dir, "icons");
@@ -344,9 +370,11 @@ namespace FolderMarker.WinUI3.Services
 
             using (var run = Registry.CurrentUser.CreateSubKey(RunKey))
             {
-                // 只有一条开机启动项：登录时跑 boot，由它按「静默启动/托盘常驻」决定表现。
-                // 旧版的两条（Cache/Tray）一律清掉，避免同一个软件被拉起两次。
-                run?.SetValue("FolderMarker", "\"" + exe + "\" boot", RegistryValueKind.String);
+                if (run == null) throw new IOException("无法访问开机启动设置。");
+                var startup = InstallPolicy.Startup(upgrade, run.GetValue("FolderMarker") != null,
+                    run.GetValue("FolderMarkerCache") != null, run.GetValue("FolderMarkerTray") != null);
+                if (startup.Enabled) run.SetValue("FolderMarker", $"\"{exe}\" boot", RegistryValueKind.String);
+                if (startup.Tray.HasValue) Engine.TrayResident = startup.Tray.Value;
                 run?.DeleteValue("FolderMarkerCache", false);
                 run?.DeleteValue("FolderMarkerTray", false);
             }
@@ -608,7 +636,7 @@ namespace FolderMarker.WinUI3.Services
 
             foreach (var name in new[]
             {
-                "refresh.log", "error.log", "update.log", "watch.pid", "last_autodemark.txt",
+                "refresh.log", "error.log", "update.log", "watch.pid", "watch.pid.scan", "last_autodemark.txt",
                 "register_menu.log", "diagnose.txt", "demark_result.txt", "ui_probe.png",
                 "settings.ini", "settings.txt", "marked.txt", "roots.txt", "rules.txt",
                 "recent_colors.txt", "ui_error.log"
@@ -700,10 +728,11 @@ namespace FolderMarker.WinUI3.Services
             return parts == 2 || parts == 3;
         }
 
-        private static void InstallShellExtension(string dir, IProgress<InstallProgress> progress)
+        private static void InstallShellExtension(string dir, IProgress<InstallProgress> progress, bool restoring = false)
         {
             string msix = Path.Combine(dir, "FolderMarkerShell.msix");
-            if (!File.Exists(msix)) return;
+            foreach (string file in InstallPolicy.MenuFiles)
+                if (!File.Exists(Path.Combine(dir, file))) throw new IOException("缺少菜单文件：" + file);
 
             string cer = Path.Combine(dir, "resources", "FolderMarker.cer");
             if (File.Exists(cer))
@@ -716,7 +745,6 @@ namespace FolderMarker.WinUI3.Services
             }
 
             string ps1 = Path.Combine(dir, "resources", "RegisterMenu.ps1");
-            if (!File.Exists(ps1)) return;
 
             Report(progress, "正在注册资源管理器菜单…", "新版右键菜单", 92);
             string ps = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -739,7 +767,8 @@ namespace FolderMarker.WinUI3.Services
                 }
             }
 
-            if (code == 0)
+            InstallPolicy.CheckRegistration(code);
+            if (!restoring)
             {
                 try
                 {

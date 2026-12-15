@@ -35,11 +35,8 @@ internal static partial class Program
     private static string LogDir() => DataDirPath();
     private static string CacheIconDir() => Path.Combine(DataDirPath(), "cache");
     private static string CustomIconDir() => Path.Combine(DataDirPath(), "custom");
-    private static string MarkedListPath() => Path.Combine(DataDirPath(), "marked.txt");
-    private static string RootsListPath() => Path.Combine(DataDirPath(), "roots.txt");
     private static string PathHash(string p) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(p)))[..16];
     private static string CacheIconName(string f, string c) => PathHash(f) + "-" + c + ".ico";
-    private static bool SamePath(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
     private static bool IsNetworkPath(string p) => p.StartsWith(@"\\", StringComparison.Ordinal);
     private static bool IsCustomToken(string c) => c != null && c.Length == 7 && c[0] == 'c';
     private static bool ResolveColor(string c, out int i, out double h, out double s)
@@ -48,15 +45,8 @@ internal static partial class Program
         return i >= 0 || IsCustomToken(c);
     }
     private static string FindFirstMediaFile(string f) => Directory.GetFiles(f, "*.png").FirstOrDefault();
-    private static string PrevColorPath(string f) => Path.Combine(DataDirPath(), PathHash(f) + ".prev");
+    private static string PrevColorPath(string f) => Path.Combine(DataDirPath(), "undo", PathHash(f) + ".prev");
     private static string ReadPrevColor(string f) => File.Exists(PrevColorPath(f)) ? File.ReadAllText(PrevColorPath(f)) : null;
-    private static List<string> ReadMarked() => File.Exists(MarkedListPath()) ? File.ReadAllLines(MarkedListPath()).ToList() : new List<string>();
-    private static void AddMarked(string f)
-    {
-        var all = ReadMarked(); if (!all.Contains(f)) all.Add(f);
-        File.WriteAllLines(MarkedListPath(), all);
-    }
-    private static void RemoveMarked(string f) => File.WriteAllLines(MarkedListPath(), ReadMarked().Where(p => !SamePath(p, f)));
     private static void NotifyPath(uint a, uint b, string f, IntPtr z) { }
     private static void DebugLog(string s) => File.AppendAllText(Path.Combine(LogDir(), "test.log"), s + Environment.NewLine);
     private static void BuildPlainCustomIco(string p, double h, double s)
@@ -88,15 +78,7 @@ internal static partial class Program
         return null;
     }
     private static bool TryReadMarkedIcon(string path, out string name, out string color, out bool cached)
-    {
-        string raw = ReadIconResourceRaw(path);
-        name = color = null; cached = false;
-        if (string.IsNullOrEmpty(raw) || !IsOwnIcon(raw)) return false;
-        name = raw.Split(',')[0].Split('\\', '/').Last();
-        string stem = Path.GetFileNameWithoutExtension(name);
-        color = stem.Split('-').Last(); cached = raw.Contains("\\cache\\");
-        return true;
-    }
+        => TryParseMarker(ReadIconResourceRaw(path), out name, out color, out cached);
 
     private static void Require(bool condition, string message)
     {
@@ -319,9 +301,9 @@ internal static partial class Program
                 File.Copy(originalIni, Path.Combine(copy, "desktop.ini"));
                 Directory.SetLastWriteTimeUtc(a, DateTime.UtcNow.AddDays(-10));
                 Directory.SetLastWriteTimeUtc(b, DateTime.UtcNow.AddDays(-10));
-                int scanned = 0, reverted = 0;
-                DemarkWalk(root, 0, 8, ref scanned, ref reverted);
-                Require(scanned == 4 && reverted == 1, "deep copy was missed");
+                int scanned = 0, reverted = 0, errors = 0;
+                DemarkWalk(root, 0, 8, ref scanned, ref reverted, ref errors);
+                Require(scanned == 4 && reverted == 1 && errors == 0, "deep copy was missed");
                 Require(!HasMarkerIcon(Path.Combine(copy, "desktop.ini")), "copy not cleared");
                 Require(HasMarkerIcon(originalIni), "original mark was changed");
             }),
@@ -331,9 +313,9 @@ internal static partial class Program
                 Directory.CreateDirectory(copy);
                 string source = NewFolder("deep-source-failure"), ini = Path.Combine(copy, "desktop.ini");
                 File.Copy(Seed(source), ini);
-                int scanned = 0, reverted = 0;
-                using (Lock(ini, FileShare.Read)) DemarkWalk(root, 0, 8, ref scanned, ref reverted);
-                Require(reverted == 0 && HasMarkerIcon(ini), "failed clear counted as success");
+                int scanned = 0, reverted = 0, errors = 0;
+                using (Lock(ini, FileShare.Read)) DemarkWalk(root, 0, 8, ref scanned, ref reverted, ref errors);
+                Require(errors == 1 && reverted == 0 && HasMarkerIcon(ini), "failed clear counted as success");
             }),
             ("cleanup refuses an unreadable tracking list", () =>
             {
@@ -355,7 +337,7 @@ internal static partial class Program
         try
         {
             var selectedTests = args.Contains("--native-shell") ? EmbeddedIconNativeTests()
-                : tests.Concat(CustomIconTests()).Concat(EmbeddedIconTests());
+                : MarkerSafetyTests().Concat(tests).Concat(CustomIconTests()).Concat(EmbeddedIconTests());
             foreach (var test in selectedTests)
             {
                 ShellAction = null; AfterThumbnail = null;

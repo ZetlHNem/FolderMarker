@@ -37,7 +37,7 @@
                     <Image x:Name="HeroIcon" Width="48" Height="48" VerticalAlignment="Top" />
                     <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
                         <TextBlock Text="卸载 文件夹标记" FontSize="22" FontWeight="SemiBold" />
-                        <TextBlock x:Name="VersionText" Text="版本 3.0.0" FontSize="12.5"
+                        <TextBlock x:Name="VersionText" FontSize="12.5"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </Grid>

@@ -28,21 +28,10 @@ namespace FolderMarker.WinUI3.Services
 
         // ---------------- 标记清单 ----------------
 
-        public static List<string> ReadMarked()
+        public static bool TryReadMarked(out List<string> paths)
         {
-            var list = new List<string>();
-            try
-            {
-                string p = DataFile("marked.txt");
-                if (!File.Exists(p)) return list;
-                foreach (var line in File.ReadAllLines(p, Encoding.UTF8))
-                {
-                    string f = line.Trim();
-                    if (f.Length > 0) list.Add(f);
-                }
-            }
-            catch { }
-            return list;
+            try { paths = global::Program.ReadMarked(); return true; }
+            catch (Exception ex) { Debug.WriteLine(ex); paths = null; return false; }
         }
 
         /// <summary>读 desktop.ini，返回颜色名与缓存状态；读不出来返回 null 颜色。</summary>
@@ -52,50 +41,12 @@ namespace FolderMarker.WinUI3.Services
             try
             {
                 string ini = Path.Combine(folder, "desktop.ini");
-                if (!File.Exists(ini)) return null;
-                string raw = null;
-                bool inSection = false;
-                foreach (var line in File.ReadLines(ini, Encoding.Unicode))
-                {
-                    string t = line.Trim();
-                    if (t.StartsWith("[") && t.EndsWith("]"))
-                    {
-                        inSection = t.Equals("[.ShellClassInfo]", StringComparison.OrdinalIgnoreCase);
-                        continue;
-                    }
-                    if (inSection && t.StartsWith("IconResource=", StringComparison.OrdinalIgnoreCase))
-                    {
-                        raw = t.Substring("IconResource=".Length).Trim();
-                        break;
-                    }
-                }
-                if (string.IsNullOrEmpty(raw)) return null;
-
-                string name = raw;
-                int comma = name.IndexOf(',');
-                if (comma >= 0) name = name.Substring(0, comma);
-                int slash = name.LastIndexOfAny(new[] { '\\', '/' });
-                if (slash >= 0) name = name.Substring(slash + 1);
-
-                bool atRoot = Environment.ExpandEnvironmentVariables(raw)
-                    .IndexOf("%LOCALAPPDATA%", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                // 缓存图标统一叫 <hash>-<color>.ico / <hash>-cRRGGBB.ico；
-                // 纯色图标则是 icons\<color>.ico（没有 hash 前缀）。
-                int dash = name.IndexOf('-');
-                if (dash > 0 && name.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
-                {
-                    string color = name.Substring(dash + 1, name.Length - dash - 1 - 4);
-                    string full = Path.Combine(CacheDir, name);
-                    cacheText = File.Exists(full) ? "正常" : CustomIconImage.IsToken(color)
+                if (!global::Program.TryReadMarkedIcon(ini, out string name, out string color, out bool cached)) return null;
+                if (cached)
+                    cacheText = File.Exists(Path.Combine(CacheDir, name)) ? "正常" : CustomIconImage.IsToken(color)
                         ? "缺失（巡检将尝试恢复）" : "缺失（会自动补）";
-                    return color;
-                }
-
-                string plain = name.Replace(".ico", "");
-                string iconFull = Path.Combine(IconsDir, name);
-                cacheText = File.Exists(iconFull) ? "纯色（无需缓存）" : "缺失";
-                return plain;
+                else cacheText = File.Exists(Path.Combine(IconsDir, name)) ? "纯色（无需缓存）" : "缺失";
+                return color;
             }
             catch { return null; }
         }
@@ -132,48 +83,22 @@ namespace FolderMarker.WinUI3.Services
 
         // ---------------- 共享盘根 ----------------
 
-        public static List<string> ReadRoots()
+        public static bool TryReadRoots(out List<string> paths)
         {
-            var list = new List<string>();
-            try
-            {
-                string p = DataFile("roots.txt");
-                if (!File.Exists(p)) return list;
-                foreach (var line in File.ReadAllLines(p, Encoding.UTF8))
-                {
-                    string r = line.Trim();
-                    if (r.Length > 0) list.Add(r);
-                }
-            }
-            catch { }
-            return list;
+            try { paths = global::Program.ReadRoots(); return true; }
+            catch (Exception ex) { Debug.WriteLine(ex); paths = null; return false; }
         }
 
-        public static void AddRoot(string root)
+        public static bool AddRoot(string root)
         {
-            try
-            {
-                var list = ReadRoots();
-                foreach (var r in list)
-                    if (string.Equals(r, root, StringComparison.OrdinalIgnoreCase)) return;
-                list.Add(root);
-                File.WriteAllLines(DataFile("roots.txt"), list.ToArray(), new UTF8Encoding(false));
-            }
-            catch { }
+            try { global::Program.AddRoot(root); return true; }
+            catch { return false; }
         }
 
-        public static void RemoveRoot(string root)
+        public static bool RemoveRoot(string root)
         {
-            try
-            {
-                var kept = new List<string>();
-                foreach (var r in ReadRoots())
-                    if (!string.Equals(r, root, StringComparison.OrdinalIgnoreCase)) kept.Add(r);
-                string p = DataFile("roots.txt");
-                if (kept.Count == 0) { if (File.Exists(p)) File.Delete(p); }
-                else File.WriteAllLines(p, kept.ToArray(), new UTF8Encoding(false));
-            }
-            catch { }
+            try { global::Program.RemoveRoot(root); return true; }
+            catch { return false; }
         }
 
         // ---------------- 设置 ----------------
@@ -509,7 +434,7 @@ namespace FolderMarker.WinUI3.Services
             var result = new CleanResult();
             var cache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
-            foreach (string line in ReadMarked())
+            foreach (string line in global::Program.ReadMarked())
             {
                 string f = global::Program.UiPlain(line.Trim());
                 if (f.Length == 0) continue;
@@ -517,7 +442,7 @@ namespace FolderMarker.WinUI3.Services
 
                 // 共享盘（UNC 或映射盘符）掉线时 Directory.Exists 也是 false，
                 // 只认 UNC 会把映射盘上的条目当成「真的没了」删掉。
-                if (IsNetworkFolder(f) && !ShareReachable(f, cache))
+                if ((IsNetworkFolder(f) && !ShareReachable(f, cache)) || !global::Program.UiConfirmedMissing(f))
                 {
                     result.Offline++;
                     continue;
@@ -529,23 +454,26 @@ namespace FolderMarker.WinUI3.Services
         }
 
         /// <summary>真正移除失效条目（清单 + 本机缓存 ico），调用前先弹确认。</summary>
-        public static void RemoveDeadEntries(IEnumerable<string> paths)
+        public static int RemoveDeadEntries(IEnumerable<string> paths)
         {
+            int count = 0;
+            var reach = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
             foreach (string f in paths)
             {
-                try { global::Program.UiRemoveMarked(f); } catch { }
-                try { global::Program.UiDeleteCacheIcons(f); } catch { }
+                try
+                {
+                    if (IsNetworkFolder(f) && !ShareReachable(f, reach)) continue;
+                    if (global::Program.UiRemoveDeadEntry(f)) count++;
+                }
+                catch (Exception ex) { Debug.WriteLine(ex); }
             }
+            return count;
         }
 
         /// <summary>清除全部标记：逐个调引擎还原 desktop.ini，不能撤销。</summary>
-        public static bool ClearAllMarks(Action<int, int> progress = null)
+        public static bool ClearAllMarks(List<string> all, Action<int, int> progress = null)
         {
-            List<string> all;
-            try { all = new List<string>(File.ReadAllLines(DataFile("marked.txt"), Encoding.UTF8)); }
-            catch (FileNotFoundException) { return true; }
-            catch (DirectoryNotFoundException) { return true; }
-            catch { return false; }
+            // 仅清除确认框中列出的批次；弹窗期间新增的文件夹不应受影响。
             int done = 0;
             bool ok = true;
             foreach (string p in all)
@@ -568,23 +496,43 @@ namespace FolderMarker.WinUI3.Services
         /// 启动自己（FolderMarker.exe + 参数）走 ProgramEntry.Main 的 CLI 分支，
         /// 与 2.x「UI 调外部引擎 exe」的架构一致，只是不再需要第二个 exe 文件。
         /// </summary>
+        public static bool RebuildIcons() => RunEngine("refresh none force", true);
+
+        internal static int TimeoutMilliseconds(string args)
+        {
+            string[] parts = SplitArgs(args);
+            if (parts.Length == 0) return 120000;
+            return parts[0].ToLowerInvariant() switch
+            {
+                "update" when parts.Length > 1 && parts[1].Equals("install", StringComparison.OrdinalIgnoreCase)
+                    => 12 * 60 * 1000, // 引擎下载最多 10 分钟，另留版本查询、校验及启动时间
+                "refresh" or "import" or "demark" or "autodemark" or "rule" => 30 * 60 * 1000,
+                _ => 120000
+            };
+        }
+
         public static bool RunEngine(string args, bool wait)
         {
             try
             {
                 string exe = EngineExe;
-                var psi = new ProcessStartInfo(exe, args)
+                Directory.CreateDirectory(AppDir);
+                var psi = new ProcessStartInfo(exe)
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,
                     WorkingDirectory = AppDir
                 };
+                // 交给 .NET 处理引号前的反斜杠，避免 "D:\" 这类盘符根目录吞掉后续参数。
+                foreach (string part in SplitArgs(args)) psi.ArgumentList.Add(part);
+                if (args.Equals("update install", StringComparison.OrdinalIgnoreCase))
+                    psi.Environment["FM_UPDATE_UI_PID"] = Environment.ProcessId.ToString();
                 if (wait)
                 {
                     using (var p = Process.Start(psi))
                     {
                         if (p == null) return false;
-                        if (!p.WaitForExit(120000)) { try { p.Kill(); } catch { } return false; }
+                        if (!p.WaitForExit(TimeoutMilliseconds(args))) { try { p.Kill(); } catch { } return false; }
                         return p.ExitCode == 0;
                     }
                 }
@@ -708,7 +656,9 @@ namespace FolderMarker.WinUI3.Services
         }
 
         public static string LogFilePath(string file) =>
-            LogFiles.Resolve(file, global::Program.LogDir(), AppDir);
+            // 更新引擎始终写数据目录，不能被程序目录里的旧日志遮住。
+            file.Equals("update.log", StringComparison.OrdinalIgnoreCase) ? DataFile(file) :
+                LogFiles.Resolve(file, global::Program.LogDir(), AppDir);
 
         public static string ReadLogTail(string file, int maxLines) =>
             LogFiles.ReadTail(LogFilePath(file), maxLines);

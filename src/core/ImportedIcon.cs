@@ -59,35 +59,27 @@ internal static partial class Program
             using (PathLock(ini))
             {
                 if (File.Exists(ini + ".fm_tmp")) return false;
-                bool hadIni = File.Exists(ini);
-                List<string> original = new();
-                if (hadIni && !TryReadIni(ini, out original)) return false;
+                if (!TrySnapshotIni(ini, out bool hadIni, out var original)) return false;
                 var attributes = CaptureIniAttributes(ini);
                 FolderState before = FolderState.Capture(Io(folder));
-                FolderState stored = LoadState(ini);
+                FolderState stored = OriginalState(original, before);
                 if (!before.Valid) return false;
-                TryReadMarkedIcon(ini, out _, out string previousColor, out _);
-                string previous = ExtractIconResource(ini) ?? (stored.Valid ? stored.PrevIcon : null);
+                TryParseMarker(ReadIconResourceLines(original), out _, out string previousColor, out _);
                 byte[] bytes = ReadImportedSource(token);
                 var payload = EmbeddedIcon.Create(bytes);
                 string name = CacheIconName(folder, token);
                 string icon = Path.Combine(CacheIconDir(), name);
                 StoreImportedFile(icon, bytes);
                 var updated = SetIconResource(StripMarkKeys(original), CacheIconValue(name));
-                if (!stored.Valid)
-                {
-                    updated = StripSection(updated, "FolderMarkerState");
-                    updated.Add(StateSection);
-                    updated.Add("Attributes=" + (int)before.Attributes);
-                    updated.Add("WriteUtc=" + before.WriteUtc.Ticks);
-                    updated.Add("AccessUtc=" + before.AccessUtc.Ticks);
-                    updated.Add("Path=" + before.Path);
-                    if (!string.IsNullOrEmpty(previous)) updated.Add("PrevIcon=" + previous);
-                }
-                updated = EmbeddedIcon.Attach(updated, payload);
+                updated = EmbeddedIcon.Attach(WithOriginalState(updated, stored), payload);
+                bool added = AddMarked(folder);
                 // Commit the icon and its recovery data together before asking Shell
                 // to refresh. A locked/unreadable INI never reaches the Shell call.
-                if (!WriteIni(ini, updated)) { KeepInvisible(Io(folder), before); return false; }
+                if (!WriteIni(ini, updated))
+                {
+                    if (added) RemoveMarked(folder);
+                    return false;
+                }
                 try
                 {
                     ApplyIcon(folder, "%LOCALAPPDATA%\\FolderMarker\\cache\\" + name);
@@ -95,18 +87,12 @@ internal static partial class Program
                         throw new IOException("自定义图标写入后校验失败。");
                     // Shell profile APIs can rewrite unrelated sections. Reattach
                     // our exact payload after Shell, then verify it before success.
-                    if (!TryReadIni(ini, out var committed)
-                        || !WriteIni(ini, EmbeddedIcon.Attach(committed, payload)))
+                    if (!WriteIni(ini, updated))
                         throw new IOException("自定义图标同步数据写入失败。");
                     EmbeddedIcon.Read(ReadIni(ini), token);
                     File.SetAttributes(ini, FileAttributes.Hidden | FileAttributes.System);
                     KeepInvisible(Io(folder), before);
-                    AddMarked(folder);
-                    if (!string.IsNullOrEmpty(previousColor) && !CustomIconImage.IsToken(previousColor))
-                    {
-                        try { File.WriteAllText(Io(PrevColorPath(folder)), previousColor, new System.Text.UTF8Encoding(false)); }
-                        catch (Exception ex) { TryLog(ex); }
-                    }
+                    SavePreviousColor(folder, previousColor);
                     NotifyFolder(folder);
                     DateTime basis = stored.Valid && (before.WriteUtc - stored.WriteUtc).TotalSeconds is >= 0 and < 10
                         ? stored.WriteUtc : before.WriteUtc;
@@ -115,16 +101,10 @@ internal static partial class Program
                 }
                 catch (Exception ex)
                 {
-                    bool restored;
-                    if (hadIni) restored = WriteIni(ini, original);
-                    else
-                    {
-                        try { File.SetAttributes(ini, FileAttributes.Normal); File.Delete(ini); restored = true; }
-                        catch { restored = false; }
-                    }
-                    if (restored && attributes.HasValue && File.Exists(ini)) File.SetAttributes(ini, attributes.Value);
-                    KeepInvisible(Io(folder), before);
-                    if (!restored) { AddMarked(folder); DebugLog("custom icon rollback incomplete: " + folder); }
+                    bool restored = RestoreFailedMark(ini, hadIni, original, attributes);
+                    KeepInvisible(Io(folder), before, clearing: true);
+                    if (restored && added) RemoveMarked(folder);
+                    if (!restored) DebugLog("custom icon rollback incomplete: " + folder);
                     NotifyFolder(folder);
                     TryLog(ex);
                     return false;

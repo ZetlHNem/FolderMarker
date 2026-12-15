@@ -1,5 +1,13 @@
 # 隔离回归测试
 
+### 更新、安装与回滚
+
+```powershell
+& .\tools\dotnet\dotnet.exe run --project .\tools\tests\WorkflowSafety -c Release --no-launch-profile
+```
+
+`WorkflowSafety` 直接编译更新流程、安装策略和文件复制事务。模拟检查、取消、并发请求、下载及安装器启动失败；以临时文件验证升级失败时先还原文件再恢复旧菜单，并验证自启迁移。不会联网、调用安装器、注册菜单或修改启动项。
+
 ### 独立卸载入口
 
 ```powershell
@@ -18,7 +26,7 @@ NotificationStackSafety 的纯模型项目显式列出四个编译文件；WinUI
 
 2026-12-05 确认安装版托盘继承了启动工具的 TEMP 路径；工具清理目录后，菜单结果写入失败且异常被忽略，所有点击都无法传回托盘。正式代码改用数据目录下的 runtime/tray-menu，每次使用独立文件并在读取后删除；写入前补建目录，双方失败均记录日志。
 
-TrayMenuSafety 直接编译正式 TrayMenuResult，9 项检查覆盖稳定路径、独立文件、目录丢失恢复、命令编号、取消及无效结果/读写失败。真实 WinUI 探针还检查实际菜单项 Click 保存命令、Closed 看到正确命令的事件顺序。
+TrayMenuSafety 直接编译正式 TrayMenuResult，11 项检查覆盖清单顺序快照、快照丢失、稳定路径、独立文件、目录丢失恢复、命令编号、取消及无效结果/读写失败。真实 WinUI 探针还检查实际菜单项 Click 保存命令、Closed 看到正确命令的事件顺序。
 
 ~~~powershell
 & .\tools\dotnet\dotnet.exe run --project .\tools\tests\TrayMenuSafety\TrayMenuSafety.csproj --configuration Release --no-launch-profile
@@ -37,7 +45,7 @@ TrayMenuClick 在 build 下建立独立空目录，MissingResultDirectory 会在
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\build.ps1
 ```
 
-`IniSafety` 编译实际 INI、标记、清理、命令、副本遍历和安装复制代码，仅替换 Shell、渲染、数据目录与清单访问。验证被占用/损坏文件、锁超时、恢复文件冲突、并发事务、离线清理、深层副本及复制回滚。
+`IniSafety` 编译实际 INI、标记、清理、命令、副本遍历和安装复制代码，直接读写隔离清单，替换 Shell、渲染与数据目录。覆盖同名 ICO、第三方图标、旧式索引、多次换色、首次撤销及清单并发。验证被占用/损坏文件、锁超时、恢复文件冲突、并发事务、离线清理、深层副本及复制回滚。
 
 `RenderSafety` 编译实际壳缓存和原生预览缓存代码，使用确定性的测试位图替换系统图标来源，验证副本所有权、多线程加载/绘制/重置、签名失效重抓、损坏缓存以及抓图失败后重试。签名计算、Shell 抓图和图像可信度检查使用测试替身，不代表真实 Explorer 预览已验收。
 
@@ -103,7 +111,7 @@ AppNotifications.Show("操作已完成");
 
 ## 自定义图标嵌入同步
 
-IniSafety 默认还编译正式 EmbeddedIcon，实现 Z85 分块、可选 Brotli、长度/哈希/当前引用校验和逐帧验证。56 项默认检查中包含 18 项同步检查，覆盖独立空数据目录模拟第二台电脑、只读 INI、不改写接收文件、缺失/损坏本机副本、旧标记补写与失败退避、换图/换色/清除、Shell 改写载荷后的补回、未知版本和损坏/截断输入、2 MiB ICO 及 8 MiB INI 上限。
+IniSafety 默认还编译正式 EmbeddedIcon，实现 Z85 分块、可选 Brotli、长度/哈希/当前引用校验和逐帧验证。63 项默认检查中包含 18 项同步检查，覆盖独立空数据目录模拟第二台电脑、只读 INI、不改写接收文件、缺失/损坏本机副本、旧标记补写与失败退避、换图/换色/清除、Shell 改写载荷后的补回、未知版本和损坏/截断输入、2 MiB ICO 及 8 MiB INI 上限。
 
 ~~~powershell
 & .\tools\dotnet\dotnet.exe run --project .\tools\tests\IniSafety\IniSafety.csproj --configuration Release --no-launch-profile

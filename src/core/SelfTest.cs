@@ -494,12 +494,14 @@ internal static partial class Program
             check("换色 red 返回 0", rc == 0);
             string iconRes2 = ReadIconResourceRaw(ini1) ?? "";
             check("ini 已指向 red", iconRes2.IndexOf("-red.ico", StringComparison.OrdinalIgnoreCase) >= 0);
-            check("旧 green ico 已清理", !File.Exists(Io(ico1)));
+            // 旧缓存有一天保护期，避免误删另一目录仍引用的副本。验证新图标已提交，清除后再查旧缓存。
+            check("换色后 red 缓存可用", File.Exists(Io(Path.Combine(CacheIconDir(), CacheIconName(d1, "red")))));
             check("native 缓存复用", File.Exists(Io(NativeCachePath(d1))));
 
             // --- 场景3: 清除 ---
             rc = EngineMain(new string[] { "clear", "none", d1, "quiet" });
             check("清除返回 0", rc == 0);
+            check("清除后旧 green ico 已清理", !File.Exists(Io(ico1)));
             string iconRes3 = ReadIconResourceRaw(ini1) ?? "";
             check("ini 已无 IconResource", iconRes3.Length == 0);
 

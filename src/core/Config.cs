@@ -18,7 +18,7 @@ internal static partial class Program
     // 现在统一到 settings.txt；settings.ini 只作为升级兜底读一次。
 
     /// <summary>程序版本号（与 FolderMarker.iss 的 MyAppVersion 保持一致）</summary>
-    private const string AppVersion = "3.0.7";
+    private const string AppVersion = "3.0.8";
 
     private static string SettingsPath()
     {
@@ -222,101 +222,10 @@ internal static partial class Program
     }
 
     /// <summary>原样读 [.ShellClassInfo] 的 IconResource（不做 IsOwnIcon 过滤，巡检要读我们自己写的那条）</summary>
-    private static string ReadIconResourceRaw(string iniPath)
-    {
-        try
-        {
-            bool inSection = false;
-            foreach (string line in ReadIni(iniPath))
-            {
-                string t = line.Trim();
-                if (t.StartsWith("[") && t.EndsWith("]"))
-                {
-                    inSection = t.Equals("[.ShellClassInfo]", StringComparison.OrdinalIgnoreCase);
-                    continue;
-                }
+    private static string ReadIconResourceRaw(string iniPath) => ReadIconResourceLines(ReadIni(iniPath));
 
-                if (inSection && t.StartsWith("IconResource=", StringComparison.OrdinalIgnoreCase))
-                {
-                    return t.Substring("IconResource=".Length).Trim();
-                }
-            }
-        }
-        catch { }
-
-        return null;
-    }
-
-    /// <summary>
-    /// 从 desktop.ini 认出「本程序写的标记」，取出图标文件名与颜色。
-    /// 两种形态都要认：
-    ///   ① cache\&lt;hash&gt;-&lt;color&gt;.ico（有内容预览的合成图标）
-    ///   ② icons\&lt;color&gt;.ico（纯色图标）
-    /// 只认 ① 的话，另一台电脑扫描共享盘会漏掉所有纯色标记（它们永远同步不过去）。
-    /// </summary>
-    private static bool TryReadMarkedIcon(string iniPath, out string iconName, out string color, out bool isCache)
-    {
-        iconName = null;
-        color = null;
-        isCache = false;
-
-        string v = ReadIconResourceRaw(iniPath);
-        if (string.IsNullOrEmpty(v))
-        {
-            return false;
-        }
-
-        bool cache = v.IndexOf("FolderMarker\\cache\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                     v.IndexOf("FolderMarker/cache/", StringComparison.OrdinalIgnoreCase) >= 0;
-
-        int slash = v.LastIndexOfAny(new char[] { '\\', '/' });
-        string name = slash >= 0 ? v.Substring(slash + 1) : v;
-        int comma = name.IndexOf(',');
-        if (comma >= 0)
-        {
-            name = name.Substring(0, comma);
-        }
-
-        if (!name.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        string stem = name.Substring(0, name.Length - 4);
-
-        // ① cache\<hash>-<color>.ico：颜色在最后一段
-        // ② icons\<color>.ico：文件名本身就是颜色
-        int dash = stem.LastIndexOf('-');
-        string token = dash >= 0 ? stem.Substring(dash + 1) : stem;
-        token = token.ToLowerInvariant();
-
-        if (Array.IndexOf(ValidColors, token) < 0 && !IsCustomToken(token) && !FolderMarker.WinUI3.Services.CustomIconImage.IsToken(token))
-        {
-            return false;
-        }
-
-        // 必须确认是「我们放的图标」。只凭文件名像 red.ico 就认，
-        // 会把用户自己设的 C:\MyIcons\red.ico 当成我们的标记改写掉。
-        // 纯色图标的路径可能是任意安装目录（不一定叫 FolderMarker），所以按 icons\<color>.ico 判。
-        bool ourIcons =
-            v.IndexOf("icons\\" + token + ".ico", StringComparison.OrdinalIgnoreCase) >= 0 ||
-            v.IndexOf("icons/" + token + ".ico", StringComparison.OrdinalIgnoreCase) >= 0;
-
-        if ((!cache && !ourIcons) || (!cache && FolderMarker.WinUI3.Services.CustomIconImage.IsToken(token)))
-        {
-            return false;
-        }
-
-        if (cache && dash < 0)
-        {
-            return false;   // 缓存文件名一定是 <hash>-<color>.ico
-        }
-
-        iconName = name;
-        color = token;
-        isCache = cache;
-        return true;
-    }
+    internal static bool TryReadMarkedIcon(string iniPath, out string iconName, out string color, out bool isCache)
+        => TryParseMarker(ReadIconResourceRaw(iniPath), out iconName, out color, out isCache);
 
     /// <summary>只要「指向本机缓存」的标记（管理台预览、重建用）</summary>
     private static bool TryReadCacheMark(string iniPath, out string iconName, out string color)

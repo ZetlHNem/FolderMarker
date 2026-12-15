@@ -18,6 +18,12 @@ internal static class ManagerInstance
 {
     private const string MutexName = @"Local\FolderMarkerManagerV3";
     private static Mutex _mutex;
+    internal static readonly uint ShowGeneralMessage = RegisterWindowMessageW("FolderMarker.Manager.ShowGeneral.v3");
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint RegisterWindowMessageW(string name);
+    [DllImport("user32.dll", ExactSpelling = true)]
+    private static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
 
     /// <summary>
     /// 管理台是否已经在运行。只探测不占用：互斥体是进程级的，
@@ -51,7 +57,7 @@ internal static class ManagerInstance
     }
 
     /// <summary>把已经存在的管理台窗口叫到前台。找不到就什么也不做。</summary>
-    public static void ActivateExisting()
+    public static void ActivateExisting(bool showGeneral = false)
     {
         try
         {
@@ -78,6 +84,8 @@ internal static class ManagerInstance
 
             if (IsIconic(target)) { ShowWindow(target, SW_RESTORE); }
             ShowWindow(target, SW_SHOW);
+            if (showGeneral && ShowGeneralMessage != 0)
+                PostMessageW(target, ShowGeneralMessage, IntPtr.Zero, IntPtr.Zero);
 
             // 新进程默认没有前台权限，AttachThreadInput 借一下当前前台线程
             IntPtr fg = GetForegroundWindow();

@@ -1,6 +1,4 @@
 using System;
-using System.IO;
-using System.Text;
 using System.Threading.Tasks;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
@@ -21,6 +19,11 @@ namespace FolderMarker.WinUI3.Pages
             PauseSwitch.IsOn = Engine.Paused;
             _loading = false;
             RefreshStatus();
+        }
+
+        private void AutoCleanCopies_Toggled(object sender, RoutedEventArgs e)
+        {
+            if (!_loading) Engine.AutoCleanCopies = AutoCleanCopiesSwitch.IsOn;
         }
 
         public void Refresh() => RefreshStatus();
@@ -46,13 +49,17 @@ namespace FolderMarker.WinUI3.Pages
                 : "守护进程未运行";
             StatusDot.Fill = new SolidColorBrush(running ? (paused ? Colors.Orange : Colors.SeaGreen) : Colors.Gray);
 
+            int configured = Engine.GetSetting("RootScanMinutes", 2);
+            int actual = running ? global::Program.EffectiveRootMinutes(pid, configured) : configured;
             DetailText.Text = running
-                ? $"PID {pid} · 巡检间隔 {Engine.GetSetting("WatchInterval", 60)} 秒 · 共享盘扫描 {Engine.GetSetting("RootScanMinutes", 2)} 分钟"
-                : "启动后会写 watch.pid；登录自启在「设置」页控制。";
+                ? $"PID {pid} · 巡检间隔 {Engine.GetSetting("WatchInterval", 60)} 秒 · 共享盘基础间隔 {actual} 分钟"
+                    + (actual > configured ? $"（慢盘保护，设置为 {configured} 分钟）" : "（含随机错峰）")
+                : "启动后会写 watch.pid；登录自启在「常规」页控制。";
 
             bool prev = _loading;
             _loading = true;
             PauseSwitch.IsOn = paused;
+            AutoCleanCopiesSwitch.IsOn = Engine.AutoCleanCopies;
             _loading = prev;
         }
 
@@ -149,7 +156,7 @@ namespace FolderMarker.WinUI3.Pages
             bool ok = await Task.Run(() => Engine.RunEngine("autodemark", true));
             DemarkHint.Text = ok
                 ? "扫描完成。详细记录见「日志」页的 refresh.log。"
-                : "扫描失败，可以到「日志」页查看 refresh.log。";
+                : "扫描或部分副本还原失败，可以到「日志」页查看 refresh.log。";
         }
 
         private async void DemarkFolder_Click(object sender, RoutedEventArgs e)
@@ -179,22 +186,9 @@ namespace FolderMarker.WinUI3.Pages
             if (await Dialogs.ShowAsync(confirm) != ContentDialogResult.Primary) return;
 
             DemarkHint.Text = "正在扫描…";
-            bool ok = await Task.Run(() => Engine.RunEngine($"demark \"{folder}\" quiet", true));
-
-            string detail = "";
-            try
-            {
-                string p = Path.Combine(Engine.AppDir, "demark_result.txt");
-                if (File.Exists(p))
-                {
-                    string[] r = File.ReadAllLines(p, Encoding.UTF8);
-                    if (r.Length >= 3)
-                        detail = $"\n扫描到 {r[0]} 个标记，还原 {r[1]} 个副本。\n{r[2]}";
-                }
-            }
-            catch { }
-
-            DemarkHint.Text = ok ? "扫描完成。" + detail : "扫描失败，可以到「日志」页查看 refresh.log。";
+            var result = await Task.Run(() => global::Program.DemarkAndReadResult(folder,
+                id => Engine.RunEngine($"demark \"{folder}\" quiet {id}", true)));
+            DemarkHint.Text = result.Message;
         }
 
         private async Task ShowDialog(string title, string content)

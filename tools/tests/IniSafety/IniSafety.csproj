@@ -14,6 +14,8 @@
     <Compile Include="../../../Services/EmbeddedIcon.cs" Link="Services/EmbeddedIcon.cs" />
     <Compile Include="../../../Services/IconSelectionFile.cs" Link="Services/IconSelectionFile.cs" />
     <Compile Include="../../../src/core/IniIo.cs" Link="Core/IniIo.cs" />
+    <Compile Include="../../../src/core/Lists.cs" Link="Core/Lists.cs" />
+    <Compile Include="../../../src/core/UiBridge.cs" Link="Core/UiBridge.cs" />
     <Compile Include="../../../src/core/Ini.cs" Link="Core/Ini.cs" />
     <Compile Include="../../../src/core/Cache.cs" Link="Core/Cache.cs" />
     <Compile Include="../../../src/core/Mark.cs" Link="Core/Mark.cs" />
