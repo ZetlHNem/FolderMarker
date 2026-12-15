@@ -443,18 +443,8 @@ internal static partial class Program
     {
         try
         {
-            UpdateInfo info = CheckLatestVersion();
-            // 保存更新提示供本次以及下次启动时的菜单读取。
-            // 没新版本/检查失败就清空，避免菜单一直挂着过期提示。
-            try
-            {
-                string vf = Path.Combine(DataDirPath(), "update_available.txt");
-                if (info.Ok && IsNewerVersion(info.Version, AppVersion))
-                { File.WriteAllText(vf, info.Version, Encoding.UTF8); }
-                else if (File.Exists(vf)) { File.WriteAllText(vf, "", Encoding.UTF8); }
-            }
-            catch { }
-            if (!info.Ok || !IsNewerVersion(info.Version, AppVersion)) { return; }
+            UpdateInfo info = CheckForUpdate(writeLog: false);
+            if (!info.HasUpdate) return;
 
             var data = new NOTIFYICONDATAW
             {
@@ -509,17 +499,6 @@ internal static partial class Program
         try { foreach (string path in ReadMarked()) marked.Add(Plain(path)); }
         catch (Exception ex) { TryLog(ex); }
         return marked;
-    }
-
-    internal static string TrayUpdateVersion()
-    {
-        try
-        {
-            string path = Path.Combine(DataDirPath(), "update_available.txt");
-            if (File.Exists(path)) return File.ReadAllText(path, Encoding.UTF8).Trim();
-        }
-        catch (Exception ex) { TryLog(ex); }
-        return "";
     }
 
     internal static List<TrayMenuItem> BuildTrayMenuItems(List<string> marked, bool paused, bool watching, string latest)

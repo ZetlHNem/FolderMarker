@@ -1,12 +1,13 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using FolderMarker.WinUI3.Services;
 
 // Production update flow with fake commands; installation tests never invoke the installer or registry.
-internal static class Program
+internal static partial class Program
 {
     private static int passed;
     private static void Check(bool condition, string name)
@@ -53,34 +54,87 @@ internal static class Program
         finally { Directory.Delete(root, true); }
     }
 
+    // Simulate an upgrade to 3.0.9 without ever touching the installed profile.
+    private const string AppVersion = "3.0.9";
+    private static string updateRoot;
+    private static string DataDirPath() => updateRoot;
+    private static void TryLog(Exception ex) => throw new Exception("Unexpected update cache error", ex);
+    private static UpdateInfo Release(string tag) => new() { Version = tag, DownloadUrl = "https://example.invalid/setup.exe" };
+
+    private static void CheckVersions()
+    {
+        Check(!IsNewerVersion("v3.0.8", "3.0.9.0"), "older GitHub release cannot downgrade the installed version");
+        Check(!IsNewerVersion("v3.0.9", "3.0.9.0") && !IsNewerVersion("V3.0.9.0", "3.0.9"), "missing revision equals zero");
+        Check(IsNewerVersion("v3.0.10", "3.0.9") && !IsNewerVersion("3.0.9", "v3.0.10"), "compare numeric fields, not strings");
+        Check(IsNewerVersion("V3.0.9.1", "3.0.9") && IsNewerVersion("4.0.0", "3.99.99"), "revision and major release advances");
+        Check(!IsNewerVersion("v3.0.10", "bad"), "invalid local version cannot authorize an update");
+        const string url = "https://github.com/ZetlHNem/FolderMarker/releases/tag/";
+        Check(TagFromLocation(url + "v3.0.10?test") == "v3.0.10" && TagFromLocation(url + "V3.0.9.1") == "V3.0.9.1", "redirect preserves exact release tag");
+        Check(TagFromLocation(url + "v3.0.10-beta") == null && TagFromLocation(url + "v3.0.10.0.1") == null, "redirect never truncates invalid tags");
+
+        updateRoot = Directory.CreateTempSubdirectory("FM-update-").FullName;
+        string path = Path.Combine(updateRoot, "update_available.txt");
+        try
+        {
+            Check(TrayUpdateVersion() == "", "missing cache is not an update");
+            foreach (string tag in new[] { "v3.0.8", "3.0.9", "V3.0.9.0" })
+            {
+                File.WriteAllText(path, tag, Encoding.UTF8);
+                Check(TrayUpdateVersion() == "" && !Release(tag).HasUpdate, "offline first open after upgrade hides " + tag);
+            }
+            foreach (string tag in new[] { "", "   ", "garbage", "v3.1", "v3.0.10-beta", "x3.0.10", "v3.0.10\nv3.0.8", "v3.0.10.0.1", "v9999999999.1.2" })
+            {
+                File.WriteAllText(path, tag, Encoding.UTF8);
+                Check(TrayUpdateVersion() == "" && !Release(tag).Ok, "invalid cache and release rejected: '" + tag.Replace("\n", "\\n") + "'");
+            }
+            File.WriteAllText(path, "  v3.0.10\r\n", Encoding.UTF8);
+            Check(TrayUpdateVersion() == "v3.0.10", "newer cached release survives offline with BOM and whitespace");
+            foreach (var info in new[] { Release("v3.0.8"), Release("v3.0.9"), Release("bad"), new UpdateInfo { Error = "offline" } })
+            {
+                SaveTrayUpdate(Release("v3.0.10"));
+                Check(TrayUpdateVersion() == "v3.0.10", "newer check populates tray");
+                SaveTrayUpdate(info);
+                Check(TrayUpdateVersion() == "" && !File.Exists(path), "check clears obsolete hint: " + (info.Version ?? info.Error));
+            }
+        }
+        finally { File.Delete(path); Directory.Delete(updateRoot); }
+    }
+
     private static async Task Main()
     {
         CheckInstall();
-        const string newer = "最新版本: 3.1（有更新）\n下载: test";
+        CheckVersions();
         var states = new List<int>();
         UpdateUiState.Changed += () => states.Add(UpdateUiState.Stage);
         bool Idle() => UpdateUiState.Stage == 0 && UpdateUiState.Progress == 0 && !states.Contains(3);
         Task<bool> Accept(string version) => Task.FromResult(true);
-        var check = await UpdateUiState.RunAsync(_ => false, () => "offline", Accept);
-        Check(check.Result == UpdateResult.CheckFailed && Idle(), "failed check returns to idle");
-        check = await UpdateUiState.RunAsync(_ => true, () => "最新版本: 3.0（已是最新）", Accept);
-        Check(check.Result == UpdateResult.Current && Idle(), "no update does not launch setup");
-        int calls = 0;
-        check = await UpdateUiState.RunAsync(_ => { calls++; return true; }, () => newer, _ => Task.FromResult(false));
-        Check(check.Result == UpdateResult.Cancelled && calls == 1 && Idle(), "cancel does not install or exit");
-        check = await UpdateUiState.RunAsync(cmd => cmd == "update", () => newer, Accept);
-        Check(check.Result == UpdateResult.InstallFailed && Idle() && states.Contains(2), "download failure does not exit or show installed");
-        check = await UpdateUiState.RunAsync(cmd => cmd == "update" || throwError(), () => newer, Accept);
-        static bool throwError() => throw new IOException("simulated error");
+        UpdateInfo Newer() => Release("v3.0.10");
+        string StaleLog() => "最新版本: v3.0.8（有更新）";
+        int installs = 0, prompts = 0;
+        bool Install() { installs++; return true; }
+        Task<bool> Decline(string version) { prompts++; return Task.FromResult(false); }
+        var check = await UpdateUiState.RunAsync(() => new UpdateInfo { Error = "offline" }, Install, StaleLog, Decline);
+        Check(check.Result == UpdateResult.CheckFailed && check.Detail == "offline" && Idle(), "failed check reports its own error");
+        foreach (string tag in new[] { "v3.0.8", "v3.0.9.0" })
+        {
+            check = await UpdateUiState.RunAsync(() => Release(tag), Install, StaleLog, Decline);
+            Check(check.Result == UpdateResult.Current && prompts == 0 && installs == 0 && Idle(), "stale log cannot prompt or install: " + tag);
+        }
+        string offered = null;
+        check = await UpdateUiState.RunAsync(Newer, Install, StaleLog, version => { offered = version; return Task.FromResult(false); });
+        Check(check.Result == UpdateResult.Cancelled && offered == "v3.0.10" && installs == 0 && Idle(), "prompt uses actual release and cancel does not install or exit");
+        check = await UpdateUiState.RunAsync(Newer, () => false, () => "download failed", Accept);
+        Check(check.Result == UpdateResult.InstallFailed && check.Detail == "download failed" && Idle() && states.Contains(2), "download failure does not exit or show installed");
+        check = await UpdateUiState.RunAsync(Newer, () => throw new IOException("simulated error"), StaleLog, Accept);
         Check(check.Result == UpdateResult.InstallFailed && check.Detail == "simulated error" && Idle(), "installer exception is recoverable");
         Check(UpdateUiState.ReadProgress("进度: 12%\n进度: 88%\n进度: 101%\n进度: ?") == 88, "last valid progress only");
         var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var pending = UpdateUiState.RunAsync(cmd => cmd is "update" or "update install", () => newer, _ => gate.Task);
-        var busy = await UpdateUiState.RunAsync(_ => throw new Exception(), () => newer, Accept);
+        var pending = UpdateUiState.RunAsync(Newer, Install, StaleLog, _ => gate.Task);
+        var busy = await UpdateUiState.RunAsync(() => throw new Exception(), Install, StaleLog, Accept);
         Check(busy.Result == UpdateResult.Busy, "startup and manual checks cannot run concurrently");
         gate.SetResult(true);
         check = await pending;
-        Check(check.Result == UpdateResult.Started && UpdateUiState.Stage == 3 && UpdateUiState.Progress == 100,
+        Check(check.Result == UpdateResult.Started && installs == 1 && UpdateUiState.Stage == 3 && UpdateUiState.Progress == 100,
             "only a confirmed installer launch reaches 100 percent");
         Console.WriteLine("RESULT: " + passed + " passed");
     }

@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -24,15 +22,6 @@ internal static partial class Program
     private const string UpdateRepo = "ZetlHNem/FolderMarker";
     private const string LatestApi = "https://api.github.com/repos/" + UpdateRepo + "/releases/latest";
     private const string LatestPage = "https://github.com/" + UpdateRepo + "/releases/latest";
-
-    /// <summary>GitHub 上最新版本的检查结果</summary>
-    internal sealed class UpdateInfo
-    {
-        public string Version;       // "v2.3.9"
-        public string DownloadUrl;   // 安装包直链
-        public string Error;         // 失败原因（成功为 null）
-        public bool Ok { get { return Error == null && Version != null; } }
-    }
 
     /// <summary>
     /// 拿最新版本号 + 安装包直链。
@@ -72,9 +61,9 @@ internal static partial class Program
                 }
                 info.Version = ExtractJsonString(json, "tag_name");
                 info.DownloadUrl = ExtractExeAssetUrl(json);
-                if (string.IsNullOrEmpty(info.Version) || string.IsNullOrEmpty(info.DownloadUrl))
+                if (!info.Ok)
                 {
-                    info.Error = "返回内容里没找到版本号或安装包";
+                    info.Error = "返回内容里没找到有效的版本号或安装包";
                 }
             }
         }
@@ -117,45 +106,12 @@ internal static partial class Program
         catch { return null; }
     }
 
-    /// <summary>从 302 的 Location 里抠出 vX.Y.Z（纯函数，便于自检离线验证）</summary>
-    private static string TagFromLocation(string location)
-    {
-        if (string.IsNullOrEmpty(location)) { return null; }
-        Match m = Regex.Match(location, @"/releases/tag/(v\d+\.\d+\.\d+)");
-        return m.Success ? m.Groups[1].Value : null;
-    }
-
     /// <summary>按固定命名拼安装包直链</summary>
     private static string SetupUrlFor(string tag)
     {
         if (string.IsNullOrEmpty(tag)) { return null; }
         return string.Format("https://github.com/{0}/releases/download/{1}/FolderMarker-setup-{1}.exe",
             UpdateRepo, tag);
-    }
-
-    /// <summary>apk 版本号是否有更新：v2.3.9 比 2.3.8 新则为 true</summary>
-    private static bool IsNewerVersion(string latest, string current)
-    {
-        int[] a = ParseVersion(latest);
-        int[] b = ParseVersion(current);
-        for (int i = 0; i < 3; i++)
-        {
-            if (a[i] > b[i]) { return true; }
-            if (a[i] < b[i]) { return false; }
-        }
-        return false;
-    }
-
-    private static int[] ParseVersion(string s)
-    {
-        int[] v = new int[] { 0, 0, 0 };
-        if (string.IsNullOrEmpty(s)) { return v; }
-        Match m = Regex.Match(s, @"(\d+)\.(\d+)\.(\d+)");
-        if (!m.Success) { return v; }
-        int.TryParse(m.Groups[1].Value, out v[0]);
-        int.TryParse(m.Groups[2].Value, out v[1]);
-        int.TryParse(m.Groups[3].Value, out v[2]);
-        return v;
     }
 
     /// <summary>
@@ -315,29 +271,34 @@ internal static partial class Program
         return ex.Message;
     }
 
-    // UpdateUiState 已在后台线程执行检查；只有用户确认后的安装才需要独立进程。
-    internal static bool CheckUpdateForUi() => CmdUpdate(new[] { "update" }) == 0;
+    // 托盘、管理窗口和安装子进程都刷新同一份提示；托盘轮询不能覆盖下载进度日志。
+    internal static UpdateInfo CheckForUpdate(bool writeLog)
+    {
+        if (writeLog) ResetLog();
+        UpdateInfo info = CheckLatestVersion();
+        SaveTrayUpdate(info);
+        if (!writeLog) return info;
+
+        if (!info.Ok)
+        {
+            Diag("检查更新失败: " + info.Error);
+            return info;
+        }
+        Diag("当前版本: " + AppVersion);
+        Diag("最新版本: " + info.Version + (info.HasUpdate ? "（有更新）" : "（已是最新）"));
+        Diag("下载: " + info.DownloadUrl);
+        return info;
+    }
 
     /// <summary>命令行：update 检查版本，update install 直接下载安装</summary>
     private static int CmdUpdate(string[] args)
     {
-        // 每次调用从干净日志开始：界面用 ReadLogTail 展示本次结果，
-        // 不清空会把上一次检查的记录一起显示出来（看起来像重复检查）。
-        ResetLog();
-
-        UpdateInfo info = CheckLatestVersion();
-        if (!info.Ok)
-        {
-            Diag("检查更新失败: " + info.Error);
-            return 1;
-        }
-        bool newer = IsNewerVersion(info.Version, AppVersion);
-        Diag("当前版本: " + AppVersion);
-        Diag("最新版本: " + info.Version + (newer ? "（有更新）" : "（已是最新）"));
-        Diag("下载: " + info.DownloadUrl);
+        // 确认到安装之间远端版本可能变化，安装进程必须重新检查。
+        UpdateInfo info = CheckForUpdate(writeLog: true);
+        if (!info.Ok) return 1;
         if (args.Length > 1 && args[1].Equals("install", StringComparison.OrdinalIgnoreCase))
         {
-            if (!newer) { Diag("未启动安装程序：当前没有可用更新。"); return 3; }
+            if (!info.HasUpdate) { Diag("未启动安装程序：当前没有可用更新。"); return 3; }
             Diag("开始下载安装包…");
             // UI 通过环境变量告诉下载子进程「这个 PID 别杀」——它是发起更新的窗口，
             // 要留着把进度渲染出来，收尾时自己退出。
@@ -360,7 +321,7 @@ internal static partial class Program
         return 0;
     }
 
-    /// <summary>清空 update.log，让本次调用独占日志</summary>
+    /// <summary>清空 update.log，只保留本次检查或安装的诊断信息</summary>
     private static void ResetLog()
     {
         try

@@ -36,29 +36,28 @@ namespace FolderMarker.WinUI3.Services
         }
 
         internal static async Task<(UpdateResult Result, string Detail)> RunAsync(
-            Func<string, bool> run, Func<string> readLog, Func<string, Task<bool>> confirm)
+            Func<global::Program.UpdateInfo> check, Func<bool> install,
+            Func<string> readLog, Func<string, Task<bool>> confirm)
         {
             if (Stage != 0) return (UpdateResult.Busy, "");
             try
             {
                 Set(1);
-                bool ok = await Task.Run(() => run("update"));
-                string log = readLog();
-                int i = log.LastIndexOf("最新版本:", StringComparison.Ordinal);
-                if (!ok || i < 0) return (UpdateResult.CheckFailed, log);
-                string latest = log.Substring(i + 5).Split('\n')[0].Trim();
-                if (!latest.Contains("（有更新）")) return (UpdateResult.Current, "");
-                if (!await confirm(latest)) return (UpdateResult.Cancelled, "");
+                // 检查在本进程完成，直接用本次结果。共享日志只用于安装进度和错误详情。
+                var info = await Task.Run(check);
+                if (!info.Ok) return (UpdateResult.CheckFailed, info.Error);
+                if (!info.HasUpdate) return (UpdateResult.Current, "");
+                if (!await confirm(info.Version)) return (UpdateResult.Cancelled, "");
 
                 Set(2);
-                var install = Task.Run(() => run("update install"));
-                while (await Task.WhenAny(install, Task.Delay(300)) != install)
+                var installing = Task.Run(install);
+                while (await Task.WhenAny(installing, Task.Delay(300)) != installing)
                 {
                     // 下载到 100% 后还要校验文件和启动安装器。日志不是成功凭据。
                     int pct = Math.Min(99, ReadProgress(readLog()));
                     if (pct > Progress) Set(2, pct);
                 }
-                if (!await install) return (UpdateResult.InstallFailed, readLog());
+                if (!await installing) return (UpdateResult.InstallFailed, readLog());
                 Set(3, 100);
                 return (UpdateResult.Started, "");
             }

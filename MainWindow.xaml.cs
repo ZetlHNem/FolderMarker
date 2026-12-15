@@ -205,7 +205,8 @@ namespace FolderMarker.WinUI3
             }
 
             var (result, detail) = await UpdateUiState.RunAsync(
-                cmd => cmd == "update" ? global::Program.CheckUpdateForUi() : Engine.RunEngine(cmd, true),
+                () => global::Program.CheckForUpdate(writeLog: true),
+                () => Engine.RunEngine("update install", true),
                 () => Engine.ReadLogTail("update.log", 12), Confirm);
             if (App.CurrentMain != this && result != UpdateResult.Started) return;
             string title, message;

@@ -5,6 +5,7 @@
     <NuGetAudit>false</NuGetAudit>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../src/core/UpdateState.cs" Link="UpdateState.cs" />
     <Compile Include="../../../Services/UpdateUiState.cs" Link="UpdateUiState.cs" />
     <Compile Include="../../../Services/InstallPolicy.cs" Link="InstallPolicy.cs" />
     <Compile Include="../../../Services/PayloadCopy.cs" Link="PayloadCopy.cs" />
