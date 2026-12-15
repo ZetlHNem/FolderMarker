@@ -46,7 +46,7 @@ namespace FolderMarker.WinUI3.Pages
 
             StatusText.Text = running
                 ? (paused ? "守护进程正在运行（巡检已暂停）" : "守护进程正在运行")
-                : "守护进程未运行";
+                : App.WatchStopping ? "正在停止守护…" : "守护进程未运行";
             StatusDot.Fill = new SolidColorBrush(running ? (paused ? Colors.Orange : Colors.SeaGreen) : Colors.Gray);
 
             int configured = Engine.GetSetting("RootScanMinutes", 2);
@@ -54,7 +54,7 @@ namespace FolderMarker.WinUI3.Pages
             DetailText.Text = running
                 ? $"PID {pid} · 巡检间隔 {Engine.GetSetting("WatchInterval", 60)} 秒 · 共享盘基础间隔 {actual} 分钟"
                     + (actual > configured ? $"（慢盘保护，设置为 {configured} 分钟）" : "（含随机错峰）")
-                : "启动后会写 watch.pid；登录自启在「常规」页控制。";
+                : "守护与管理窗口共用主进程；登录自启在「常规」页控制。";
 
             bool prev = _loading;
             _loading = true;
@@ -72,45 +72,12 @@ namespace FolderMarker.WinUI3.Pages
                 return;
             }
 
-            var btn = sender as Button;
-            if (btn != null)
-            {
-                if (!btn.IsEnabled) return;   // 连点两下会起两个守护进程
-                btn.IsEnabled = false;
-                btn.Content = "启动中…";
-            }
-
-            // 起进程 + 等 watch.pid 全放后台；结束后 TryEnqueue 回 UI。
-            // 这里刻意不用 async/await：事件不在 UI 线程时 await 的续体会落到线程池，
-            // 再碰 btn / StatusText 就是 RPC_E_WRONG_THREAD（2026-11-23 点「启动守护」崩进程的原因）。
-            Task.Run(() =>
-            {
-                try
-                {
-                    if (!Engine.IsWatcherRunning())
-                    {
-                        // watch 是常驻循环，必须在独立进程里跑；放 UI 线程会把窗口冻死
-                        Engine.RunEngine("watch", false);
-                        for (int i = 0; i < 10 && !Engine.IsWatcherRunning(); i++)
-                            System.Threading.Thread.Sleep(300);
-                    }
-                }
-                catch { }
-                finally
-                {
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (btn != null) { btn.IsEnabled = true; btn.Content = "启动守护"; }
-                        RefreshStatus();
-                    });
-                }
-            });
+            Engine.StartWatcher();
         }
 
         private void Stop_Click(object sender, RoutedEventArgs e)
         {
             Engine.StopWatcher();
-            RefreshStatus();
         }
 
         private void Pause_Toggled(object sender, RoutedEventArgs e)

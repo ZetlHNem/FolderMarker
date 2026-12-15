@@ -2,7 +2,7 @@
 
 # 文件夹标记 · FolderMarker
 
-![version](https://img.shields.io/badge/version-3.0.8-blue)
+![version](https://img.shields.io/badge/version-3.0.9-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 ![.NET](https://img.shields.io/badge/.NET-8.0%20self--contained-512BD4)
 ![ui](https://img.shields.io/badge/UI-WinUI%203-0078D4)
@@ -30,7 +30,7 @@
 
 ## 安装
 
-从 [最新发布页](https://github.com/ZetlHNem/FolderMarker/releases/latest) 下载 `FolderMarker-setup-v3.0.8.exe`，双击运行。
+从 [最新发布页](https://github.com/ZetlHNem/FolderMarker/releases/latest) 下载对应版本的 `FolderMarker-setup-v*.exe`，双击运行。
 
 - 仅当前用户安装，路径固定为 `%LOCALAPPDATA%\Programs\FolderMarker`，安装主程序无需管理员权限；部分 Windows 11 版本注册新版右键菜单时会请求管理员授权
 - 数据目录为 `%LOCALAPPDATA%\FolderMarker`，升级覆盖安装会保留设置、标记清单和图标库
@@ -59,7 +59,7 @@
 | `pick none "<文件夹>"` | 打开取色器 |
 | `refresh none` / `refresh none force` | 巡检一次 / 强制全部重画 |
 | `import "<共享盘根>"` | 导入别的电脑标好的文件夹并生成本机缓存 |
-| `watch` | 启动守护进程（内容变化检测、缓存维护） |
+| `watch` | 在常驻应用内启动守护线程（内容变化检测、缓存维护） |
 | `tray` | 常驻托盘（快速入口、暂停/恢复巡检、退出） |
 | `selftest` | 回归自检 |
 | `update` / `update install` | 检查 / 下载并安装新版本 |
@@ -81,7 +81,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_all.ps1
 1. 编译 WinUI 3 主程序与独立卸载入口 `Uninstall.exe`
 2. 整理运行资源，裁剪多余语言目录
 3. 编译原生 COM DLL（`FolderMarker.Shell.dll`）、打包并签名 `dist\FolderMarkerShell.msix`
-4. 检测到 Inno Setup 7 时，自动打 `dist\FolderMarker-setup-v3.0.8.exe`；没装则跳过安装包，其余照常完成
+4. 检测到 Inno Setup 7 时，自动打 `dist\FolderMarker-setup-v3.0.9.exe`；没装则跳过安装包，其余照常完成
 
 **前置条件**：Windows + .NET 8 SDK（项目自带 `tools\dotnet`）、zig（`tools\zig`）、Windows SDK 构建工具（`tools\sdktools`）。Inno Setup 7 只影响最后的安装包步骤。
 
@@ -131,7 +131,8 @@ FolderMarker/
 - 共享盘跨机同时修改没有分布式锁或冲突合并，不是跨机事务。
 - 真实 SMB/NAS 双机同步、最新安装链路的无人值守流程仍需按 [验收清单](docs/功能与逻辑说明.md#22-备份与人工验收清单) 实测。
 - 内容预览是「第一个图片/视频」的缩略图快照，可能有延迟（可手动 `refresh none force`）。
-- 守护进程是登录自启的无窗口程序，任务管理器要在「详细信息」页找带 `watch` 命令行参数的 `FolderMarker.exe`。
+- **日常只常驻一个 `FolderMarker.exe`**：托盘、WinUI 右键菜单、管理窗口和后台守护共用进程。关闭管理窗口不会停止守护；托盘「退出」只移除图标。要完全退出，先停止守护，再关掉管理窗口和托盘。请在「守护进程」页查看状态，不要按 PID 结束进程。
+- 再次从开始菜单启动时，临时入口会通知现有实例并退出。资源管理器标色、取色、批量操作及安装更新等独立命令仍可能短暂出现额外进程。
 - 通知只在管理窗口进程内，不是跨进程或 Windows 通知中心。
 - 部分界面提示文字仍是历史版本遗留，现状以 [功能与逻辑说明](docs/功能与逻辑说明.md) 为准。
 

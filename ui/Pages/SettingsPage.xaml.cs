@@ -51,8 +51,8 @@ namespace FolderMarker.WinUI3.Pages
             int sec = WatchValues[WatchIntervalBox.SelectedIndex];
             if (Engine.GetSetting("WatchInterval", 60) == sec) return;
             Engine.SetSetting("WatchInterval", sec);
-            // 间隔改动要重启守护才生效（没在跑就不管）
-            Engine.RestartWatcher();
+            // 唤醒等待中的巡检线程，不重新全量扫描。
+            Engine.ReloadWatchInterval();
             Flash("巡检间隔已设为 " + WatchTitles[WatchIntervalBox.SelectedIndex]);
         }
 

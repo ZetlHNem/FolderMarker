@@ -1,141 +1,69 @@
 #if FM_WINUI3
 using System;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading;
 
-/// <summary>
-/// 管理台单实例控制。
-///
-/// 之前托盘每点一次「打开管理」就 Process.Start 一个自身 exe，而管理台没有任何
-/// 互斥体，于是能开出任意多个主窗口（每个都是独立进程、各自读写同一份配置）。
-/// 这里用会话级命名互斥体保证只有一个管理台：
-///   · 第一个实例拿到互斥体，正常开窗；
-///   · 后来的实例拿不到，就把已有窗口叫到前台（还原最小化 + 置顶），然后直接退出。
-/// 注意只覆盖「管理台」：安装/卸载/取色/托盘/守护 各有各的入口，不受影响。
-/// </summary>
+internal enum LaunchMode { Open, Boot, Tray, Watch, Page }
+
+/// <summary>单实例属于整个常驻应用，而不是可随时关闭、重建的管理窗口。</summary>
 internal static class ManagerInstance
 {
-    private const string MutexName = @"Local\FolderMarkerManagerV3";
-    private static Mutex _mutex;
-    internal static readonly uint ShowGeneralMessage = RegisterWindowMessageW("FolderMarker.Manager.ShowGeneral.v3");
+    private const string MutexName = @"Local\FolderMarkerResidentV3";
+    internal const string HostClass = "FolderMarkerResidentHost3";
+    internal static readonly int ActivateMessage = RegisterWindowMessageW("FolderMarker.Resident.Activate.v3");
+    private static readonly string[] Pages = { "general", "marks", "daemon", "roots", "log", "appearance", "settings", "about" };
+    internal static int PageId(string tag) => 1 + Array.FindIndex(Pages, x => x.Equals(tag, StringComparison.OrdinalIgnoreCase));
+    internal static string PageName(int id) => id > 0 && id <= Pages.Length ? Pages[id - 1] : null;
+
+    // 只传枚举和整数，不传指针、文件名或任意引擎命令。首实例还在加载 XAML 时等待宿主就绪。
+    internal static int Run(LaunchMode mode, int value, Func<int> launch)
+    {
+        using var mutex = new Mutex(false, MutexName);
+        long deadline = Environment.TickCount64 + 8000;
+        do
+        {
+            bool owner;
+            try { owner = mutex.WaitOne(0); }
+            catch (AbandonedMutexException) { owner = true; }
+            if (owner)
+            {
+                try { return launch(); }
+                finally { mutex.ReleaseMutex(); }
+            }
+
+            IntPtr host = FindWindowW(HostClass, HostClass);
+            if (host != IntPtr.Zero && ActivateMessage != 0)
+            {
+                GetWindowThreadProcessId(host, out uint pid);
+                if (pid != 0) AllowSetForegroundWindow(pid);
+                if (PostMessageW(host, ActivateMessage, (IntPtr)mode, (IntPtr)value)) return 0;
+            }
+            Thread.Sleep(30);
+        } while (Environment.TickCount64 < deadline);
+        throw new TimeoutException("常驻应用未能接收启动请求。");
+    }
+
+    internal static void Restore(IntPtr window)
+    {
+        if (IsIconic(window)) ShowWindow(window, 9); // SW_RESTORE
+        SetForegroundWindow(window);
+    }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
-    private static extern uint RegisterWindowMessageW(string name);
+    private static extern int RegisterWindowMessageW(string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern IntPtr FindWindowW(string className, string title);
     [DllImport("user32.dll", ExactSpelling = true)]
-    private static extern bool PostMessageW(IntPtr window, uint message, IntPtr wParam, IntPtr lParam);
-
-    /// <summary>
-    /// 管理台是否已经在运行。只探测不占用：互斥体是进程级的，
-    /// 进程退出就消失，所以「能打开」= 有实例持有。
-    /// </summary>
-    public static bool IsRunning()
-    {
-        try
-        {
-            using (Mutex existing = Mutex.OpenExisting(MutexName)) { return true; }
-        }
-        catch { return false; }
-    }
-
-    public static bool TryAcquire()
-    {
-        try
-        {
-            bool created;
-            _mutex = new Mutex(true, MutexName, out created);
-            if (created) { return true; }
-            _mutex.Dispose();
-            _mutex = null;
-            return false;
-        }
-        catch
-        {
-            // 互斥体本身出问题（权限/句柄）时不阻塞用户开窗
-            return true;
-        }
-    }
-
-    /// <summary>把已经存在的管理台窗口叫到前台。找不到就什么也不做。</summary>
-    public static void ActivateExisting(bool showGeneral = false)
-    {
-        try
-        {
-            List<IntPtr> found = new List<IntPtr>();
-            EnumWindows(delegate(IntPtr h, IntPtr p)
-            {
-                if (!IsWindowVisible(h)) { return true; }
-                int len = GetWindowTextLengthW(h);
-                if (len <= 0) { return true; }
-                char[] buf = new char[len + 1];
-                GetWindowTextW(h, buf, buf.Length);
-                string title = new string(buf).TrimEnd('\0');
-                // 主窗口标题固定是「文件夹标记」；托盘宿主/安装窗用的是别的标题
-                if (title != "文件夹标记") { return true; }
-                char[] cls = new char[128];
-                GetClassNameW(h, cls, cls.Length);
-                string clsName = new string(cls).TrimEnd('\0');
-                if (clsName == "WinUIDesktopWin32WindowClass") { found.Add(h); }
-                return true;
-            }, IntPtr.Zero);
-
-            IntPtr target = found.Count > 0 ? found[found.Count - 1] : IntPtr.Zero;
-            if (target == IntPtr.Zero) { return; }
-
-            if (IsIconic(target)) { ShowWindow(target, SW_RESTORE); }
-            ShowWindow(target, SW_SHOW);
-            if (showGeneral && ShowGeneralMessage != 0)
-                PostMessageW(target, ShowGeneralMessage, IntPtr.Zero, IntPtr.Zero);
-
-            // 新进程默认没有前台权限，AttachThreadInput 借一下当前前台线程
-            IntPtr fg = GetForegroundWindow();
-            uint fgThread = GetWindowThreadProcessId(fg, IntPtr.Zero);
-            uint myThread = GetCurrentThreadId();
-            bool attached = false;
-            if (fgThread != 0 && fgThread != myThread)
-            {
-                attached = AttachThreadInput(myThread, fgThread, true);
-            }
-            BringWindowToTop(target);
-            SetForegroundWindow(target);
-            SetActiveWindow(target);
-            if (attached) { AttachThreadInput(myThread, fgThread, false); }
-        }
-        catch { }
-    }
-
-    private const int SW_SHOW = 5;
-    private const int SW_RESTORE = 9;
-
-    private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
-
+    private static extern bool PostMessageW(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")]
-    private static extern bool EnumWindows(EnumWindowsProc proc, IntPtr lParam);
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")]
-    private static extern bool IsWindowVisible(IntPtr hWnd);
+    private static extern bool AllowSetForegroundWindow(uint pid);
     [DllImport("user32.dll")]
-    private static extern bool IsIconic(IntPtr hWnd);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowTextW(IntPtr hWnd, char[] text, int maxCount);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetWindowTextLengthW(IntPtr hWnd);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int GetClassNameW(IntPtr hWnd, char[] cls, int maxCount);
+    private static extern bool IsIconic(IntPtr window);
     [DllImport("user32.dll")]
-    private static extern bool ShowWindow(IntPtr hWnd, int cmd);
+    private static extern bool ShowWindow(IntPtr window, int cmd);
     [DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hWnd);
-    [DllImport("user32.dll")]
-    private static extern IntPtr SetActiveWindow(IntPtr hWnd);
-    [DllImport("user32.dll")]
-    private static extern bool BringWindowToTop(IntPtr hWnd);
-    [DllImport("user32.dll")]
-    private static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")]
-    private static extern uint GetWindowThreadProcessId(IntPtr hWnd, IntPtr processId);
-    [DllImport("kernel32.dll")]
-    private static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll")]
-    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+    private static extern bool SetForegroundWindow(IntPtr window);
 }
 #endif

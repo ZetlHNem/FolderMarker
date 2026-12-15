@@ -555,7 +555,7 @@ internal static partial class Program
                     break;
                 }
             }
-            RebuildWatchers(new List<string>());       // 收走 watcher
+            StopWatchPump();                          // 收走 watcher 和事件泵
             check("watcher 3 秒级即时重建", watcherOk);
             EngineMain(new string[] { "clear", "none", d3, "quiet" });
 

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 // 扫描/共享盘/watcher 层：扫根间隔与抖动、UNC 探测、文件系统事件泵、守护锁。
 // 从 FolderMarker.cs 拆出来 —— 与 Watch.cs 的巡检逻辑配合，同属 partial class Program。
@@ -30,7 +31,7 @@ internal static partial class Program
         return elapsed > TimeSpan.FromSeconds(2) ? Math.Max(30, minutes) : minutes;
     }
 
-    // 管理窗口与守护进程不同进程；只采用当前 PID 和这次设置的实际基础间隔。
+    // 保留守护状态诊断文件，仅显示与当前进程和这次设置匹配的实际间隔。
     private static void SaveRootInterval(int configured, int actual)
     {
         if (_rootScanSettingMinutes < 0) return;
@@ -186,7 +187,13 @@ internal static partial class Program
             }
 
             FileSystemWatcher w = sender as FileSystemWatcher;
-            if (w != null) { MarkPending(w.Path); }
+            if (w == null) return;
+            lock (_watchLock)
+            {
+                // 旧监听器的最后一批事件可能晚于停止/重启到达。
+                if (_watchers.TryGetValue(Plain(w.Path), out var active) && ReferenceEquals(active, w))
+                    MarkPending(w.Path);
+            }
         }
         catch { }
     }
@@ -221,26 +228,51 @@ internal static partial class Program
     }
 
     /// <summary>去抖泵：事件停 500ms 后才真正重建，避免一次批量操作触发一串重建</summary>
+    private static Thread _pump;
+    private static ManualResetEvent _pumpStop;
+
     private static void StartWatchPump()
     {
         lock (_pendingLock)
         {
-            if (_pumpStarted) { return; }
-            System.Threading.Thread pump = new System.Threading.Thread(WatchPumpLoop);
-            pump.IsBackground = true;
-            pump.Start();
-            _pumpStarted = true;
+            if (_pump != null) return;
+            _pumpStop = new ManualResetEvent(false);
+            _pump = new Thread(WatchPumpLoop) { IsBackground = true, Name = "FolderMarker.FileEvents" };
+            try { _pump.Start(); }
+            catch
+            {
+                _pump = null;
+                _pumpStop.Dispose();
+                _pumpStop = null;
+                throw;
+            }
         }
     }
 
-    private static bool _pumpStarted;
+    private static void StopWatchPump()
+    {
+        _pumpStop?.Set();
+        lock (_watchLock)
+        {
+            foreach (var watcher in _watchers.Values)
+                try { watcher.Dispose(); } catch { }
+            _watchers.Clear();
+        }
+        // 只在巡检工作线程等待当前文件写入完成，绝不在 UI 线程 Join。
+        _pump?.Join();
+        lock (_pendingLock)
+        {
+            _pendingFolders.Clear();
+            _pumpStop?.Dispose();
+            _pumpStop = null;
+            _pump = null;
+        }
+    }
 
     private static void WatchPumpLoop()
     {
-        while (true)
+        while (!_pumpStop.WaitOne(300))
         {
-            System.Threading.Thread.Sleep(300);
-
             List<string> due = null;
             lock (_pendingLock)
             {
@@ -263,40 +295,15 @@ internal static partial class Program
 
             foreach (string f in due)
             {
-                // 同一文件夹不并发重建（轮询 RefreshAll 可能正在处理它）：
-                // 正在重建就重新排队，500ms 后再看
-                lock (_rebuildLock)
-                {
-                    if (_rebuilding.ContainsKey(f))
-                    {
-                        MarkPending(f);
-                        continue;
-                    }
-                    _rebuilding.Add(f, true);
-                }
-
-                try
-                {
-                    string liveIcon;
-                    RefreshOne(f, false, out liveIcon);
-                }
-                catch { }
-                finally
-                {
-                    lock (_rebuildLock)
-                    {
-                        _rebuilding.Remove(f);
-                    }
-                }
+                if (_pumpStop.WaitOne(0)) return;
+                // 单条事件泵顺序处理；RefreshOne 自身使用每个目录的 PathLock 与巡检互斥。
+                try { RefreshOne(f, false); }
+                catch (Exception ex) { TryLog(ex); }
             }
         }
     }
 
-    private static readonly object _rebuildLock = new object();
-    private static readonly Dictionary<string, bool> _rebuilding =
-        new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-
-    /// <summary>守护进程把自己的 PID 写在这里，管理台停止它时按 PID 精确处理</summary>
+    /// <summary>只供诊断；守护线程与管理窗口共用 PID。</summary>
     private static string WatchPidPath()
     {
         return Path.Combine(DataDirPath(), "watch.pid");

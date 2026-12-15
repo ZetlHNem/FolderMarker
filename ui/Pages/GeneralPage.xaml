@@ -92,7 +92,7 @@
                                           MinWidth="0" OnContent="" OffContent="" Toggled="SilentStart_Toggled" />
                         </Grid>
 
-                        <!-- 3. 托盘常驻：纯运行时开关，关掉后托盘进程会立即退出 -->
+                        <!-- 3. 托盘常驻：纯运行时开关，关掉后立即移除托盘图标 -->
                         <Grid ColumnSpacing="12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />

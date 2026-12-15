@@ -142,25 +142,13 @@ internal static partial class Program
             case "demark":
                 return CmdDemark(args);
 
-            // 管理台窗口（WinUI 3 构建由 App 直接开窗口；ui 命令也能拉起来）
-            case "ui":
+            // WinUI 的常驻入口在 ProgramEntry 中分发，不能在这里再启动第二个消息循环。
 #if FM_WPF
-                return RunUi();
-#else
-                global::FolderMarker.WinUI3.App.StartGui();
-                return 0;
+            case "ui": return RunUi();
 #endif
-
-            // 后台守护：登录自启，定时巡检
-            case "watch":
-                return CmdWatch(args);
-
-            // 托盘：Win32 Shell_NotifyIcon + 原生菜单
-            case "tray":
-#if FM_WINUI3
-                return RunTrayWin32();
-#else
-                return RunTray();
+#if !FM_WINUI3
+            case "watch": return CmdWatch(args);
+            case "tray": return RunTray();
 #endif
 
             // 另一台电脑：导入共享盘上已有的标记
@@ -238,13 +226,13 @@ internal static partial class Program
         return RunDemark(args.Length > 1 ? args[1] : null, !quiet, request);
     }
 
-    /// <summary>watch：后台守护，可选巡检间隔（秒）</summary>
+#if !FM_WINUI3
     private static int CmdWatch(string[] args)
     {
-        int seconds = 60;
-        if (args.Length > 1 && !int.TryParse(args[1], out seconds)) { seconds = 60; }
+        int seconds = args.Length > 1 && int.TryParse(args[1], out int iv) ? iv : 60;
         return RunWatch(seconds);
     }
+#endif
 
     /// <summary>rule：按 rules.txt 批量套用规则</summary>
     private static int CmdRule()
@@ -320,13 +308,14 @@ internal static partial class Program
     /// 进程若在「移走 → 移回」之间被杀，文件夹就丢了标记、记录变幽灵。
     /// 启动/巡检时把标记清单里所有文件夹的这种残留移回原位。
     /// </summary>
-    private static void RecoverParkedIni()
+    private static void RecoverParkedIni(System.Threading.CancellationToken stop = default)
     {
         int fixedCount = 0;
         try
         {
             foreach (string raw in ReadMarked())
             {
+                if (stop.IsCancellationRequested) return;
                 string f = raw.Trim();
                 if (f.Length == 0) { continue; }
                 try

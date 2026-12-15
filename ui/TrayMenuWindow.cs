@@ -1,8 +1,12 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Collections.Generic;
 using System.Threading;
 using FolderMarker.WinUI3.Services;
+using Microsoft.UI.Composition;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
@@ -12,24 +16,21 @@ using Windows.Graphics;
 
 namespace FolderMarker.WinUI3
 {
-    /// <summary>
-    /// 托盘右键菜单（WinUI 3 MenuFlyout）。
-    ///
-    /// 由托盘进程以 `FolderMarker.exe traymenu "<结果文件>"` 临时拉起：WinUI 3 只能在
-    /// 进程主线程初始化，托盘主线程是纯 Win32 消息循环，所以必须走独立进程。这里用主线程
-    /// 开一个 1x1 的隐形锚点窗口，把 MenuFlyout 锚到鼠标位置；菜单关闭时把选中的命令 id
-    /// 写进结果文件并退出，托盘进程读到后执行对应动作。
-    /// </summary>
-    internal static class TrayMenuWindow
+    /// <summary>整个常驻期共用一个隐藏的 XAML 锚点。只有兼容探针才写结果文件并退出。</summary>
+    internal sealed class TrayMenuWindow
     {
-        private static int _result;
-        private static string _resultPath;
-
-        // 只允许一个菜单进程活着；另外 60s 无人操作自动关掉，免得托盘被 WaitForExit 永久堵住。
-        private static Mutex _menuMutex;
-        private static DispatcherTimer _closeTimer;
-        private static MenuFlyout _flyout;
-        private static bool _finished;
+        // 鼠标触发的 NarrowPadding 会把行高压到 32 DIP。保持原菜单的 40 DIP，仍允许大字号撑高。
+        private const double MenuItemMinHeight = 40;
+        private readonly Window _anchor = new Window();
+        private readonly Button _root;
+        private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(60) };
+        private MenuFlyout _flyout;
+        private List<string> _cachedFolders;
+        private (ElementTheme Theme, bool Paused, bool Watching, string Update) _cachedState;
+        private Action<int> _completed;
+        private int _result;
+        private long _ignoreUntil;
+        private Mutex _probeMutex;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct POINT { public int X; public int Y; }
@@ -79,141 +80,189 @@ namespace FolderMarker.WinUI3
             catch { }
         }
 
-        public static void ShowAndExit(string resultPath)
-            => ShowAndExit(resultPath, int.MinValue, int.MinValue);
-
-        public static void ShowAndExit(string resultPath, int x, int y)
+        internal TrayMenuWindow()
         {
-            _resultPath = resultPath;
-            _result = 0;
-            _finished = false;
-
-            // 重复拉起时直接退出：写 0 表示「没有选中命令」，托盘不会因此回退到旧的原生菜单。
-            try
+            WindowIcon.Apply(_anchor);
+            _root = new Button
             {
-                _menuMutex = new Mutex(true, @"Local\FolderMarkerTrayMenuSingleton", out bool createdNew);
-                if (!createdNew)
-                {
-                    try { TrayMenuResult.Write(_resultPath, 0); }
-                    catch (Exception ex) { App.LogCrash("TrayMenu duplicate result", ex); }
-                    try { Application.Current.Exit(); } catch { }
-                    return;
-                }
-            }
-            catch { }
-
-            _closeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(60) };
-            _closeTimer.Tick += (s, e) =>
-            {
-                if (_flyout != null)
-                {
-                    try { _flyout.Hide(); return; } catch { }
-                }
-                Finish(false);
+                Width = 1, Height = 1, Opacity = 0,
+                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+                BorderThickness = new Thickness(0), Padding = new Thickness(0)
             };
-            _closeTimer.Start();
+            _anchor.Content = _root;
+            _anchor.ExtendsContentIntoTitleBar = true;
+            _anchor.AppWindow.IsShownInSwitchers = false;
+            MakeBorderless(_anchor);
+            _anchor.AppWindow.Closing += (_, e) =>
+            {
+                e.Cancel = true;
+                Cancel();
+            };
+            _timer.Tick += (_, _) => Cancel();
+        }
 
+        internal void Show(int x, int y)
+        {
+            if (_completed != null || Environment.TickCount64 < _ignoreUntil) return;
+            var marked = global::Program.ReadTrayFolders();
+            Open(marked, x, y, command =>
+            {
+                if (command > 0) App.Post(() => global::Program.RunTrayCommand(command, marked));
+            });
+        }
+
+        internal void ShowAndExit(string path, int x, int y)
+        {
+            void ExitWith(int cmd)
+            {
+                try { TrayMenuResult.Write(path, cmd); }
+                catch (Exception ex) { App.LogCrash("TrayMenu result", ex); }
+                Application.Current.Exit();
+            }
+            _probeMutex = new Mutex(true, @"Local\FolderMarkerTrayMenuSingleton", out bool created);
+            if (!created) { ExitWith(0); return; }
             try
             {
-                Window w = new Window();
-                WindowIcon.Apply(w);
-                // 锚点必须是可聚焦控件，否则弹出后键盘焦点不会落到 MenuFlyout 上
-                // （表现为方向键/回车全部无效）。1x1 完全透明，看不见。
-                Button root = new Button
-                {
-                    Width = 1,
-                    Height = 1,
-                    Opacity = 0,
-                    Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                    BorderThickness = new Thickness(0),
-                    Padding = new Thickness(0),
-                };
-                w.Content = root;
-                w.ExtendsContentIntoTitleBar = true;
-                w.AppWindow.IsShownInSwitchers = false;
-                MakeBorderless(w);
+                var folders = Path.GetFileName(path).StartsWith("result-", StringComparison.Ordinal)
+                    ? TrayMenuResult.ReadFolders(path) : global::Program.ReadTrayFolders();
+                Open(folders, x, y, ExitWith);
+            }
+            catch (Exception ex) { App.LogCrash("TrayMenu probe", ex); ExitWith(-1); }
+        }
 
-                // 用托盘传过来的「右键那一刻」坐标；没有传时才退化为当前鼠标位置
-                int ax = x, ay = y;
-                if (ax == int.MinValue || ay == int.MinValue)
+        internal void Open(List<string> marked, int x, int y, Action<int> completed)
+        {
+            if (_completed != null) return;
+            _completed = completed;
+            _result = 0;
+            try
+            {
+                _timer.Start();
+                if (x == int.MinValue || y == int.MinValue)
                 {
                     GetCursorPos(out POINT pt);
-                    ax = pt.X; ay = pt.Y;
+                    x = pt.X; y = pt.Y;
                 }
-                w.AppWindow.MoveAndResize(new RectInt32(ax, ay, 1, 1));
-                w.Activate();
-
-                // 必须等内容挂上 XamlRoot 再 ShowAt，否则报 "This element does not have a XamlRoot"。
-                root.Loaded += (s, e) => ShowFlyout(root);
+                _anchor.AppWindow.MoveAndResize(new RectInt32(x, y, 1, 1));
+                var state = (Theme: AppTheme.Current, Paused: Engine.Paused, Watching: Engine.IsWatcherRunning(),
+                    Update: global::Program.TrayUpdateVersion());
+                // 按内容和顺序比较，不用时间戳猜测清单是否变化；仅保留最近一份控件树。
+                if (_flyout == null || _cachedState != state || !_cachedFolders.SequenceEqual(marked))
+                {
+                    AppTheme.ApplyToWindow(_anchor, state.Theme);
+                    var menu = new MenuFlyout();
+                    if (DesktopAcrylicController.IsSupported() &&
+                        Application.Current.Resources.TryGetValue("DefaultMenuFlyoutPresenterStyle", out var resource) &&
+                        resource is Style defaultStyle)
+                    {
+                        var style = new Style(typeof(MenuFlyoutPresenter)) { BasedOn = defaultStyle };
+                        style.Setters.Add(new Setter(MenuFlyoutPresenter.SystemBackdropProperty, new TrayMenuBackdrop()));
+                        menu.MenuFlyoutPresenterStyle = style;
+                    }
+                    foreach (var item in global::Program.BuildTrayMenuItems(marked, state.Paused, state.Watching, state.Update))
+                        menu.Items.Add(Convert(item));
+                    _flyout = menu;
+                    _cachedState = state;
+                    _cachedFolders = marked;
+                }
+                _flyout.Closed += OnClosed;
+                _anchor.Activate();
+                // 首次显示必须等 XamlRoot 就绪。再次显示时 Loaded 可能不会重新触发。
+                if (_root.IsLoaded) ShowFlyout();
+                else _root.Loaded += OnLoaded;
             }
-            catch (Exception ex)
-            {
-                App.LogCrash("TrayMenuWindow", ex);
-                Finish(true);
-            }
+            catch (Exception ex) { App.LogCrash("TrayMenu.Open", ex); Finish(-1); }
         }
 
-        private static void ShowFlyout(Button root)
+        private void OnLoaded(object sender, RoutedEventArgs e)
+        {
+            _root.Loaded -= OnLoaded;
+            if (_completed != null) ShowFlyout();
+        }
+
+        private void ShowFlyout()
         {
             try
             {
-                root.Focus(FocusState.Programmatic);
-                MenuFlyout flyout = Build();
-                _flyout = flyout;
-                flyout.Closed += (s, e) => Finish(false);
-                flyout.ShowAt(root, new FlyoutShowOptions
+                // 右键来自 Explorer；每次重用隐藏锚点都要重新请求前台，保证键盘和点外关闭正常。
+                ManagerInstance.Restore(WinRT.Interop.WindowNative.GetWindowHandle(_anchor));
+                _root.Focus(FocusState.Programmatic);
+                _flyout.ShowAt(_root, new FlyoutShowOptions
                 {
-                    Position = new Point(0, 0),
-                    Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft,
+                    Position = new Point(0, 0), Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft
                 });
             }
-            catch (Exception ex)
-            {
-                App.LogCrash("TrayMenuWindow.ShowFlyout", ex);
-                Finish(true);
-            }
+            catch (Exception ex) { App.LogCrash("TrayMenu.ShowFlyout", ex); Finish(-1); }
         }
 
-        private static void Finish(bool failed)
+        private void OnClosed(object sender, object args)
         {
-            if (_finished) return;
-            _finished = true;
-            try { _closeTimer?.Stop(); } catch { }
-            try
-            {
-                if (!string.IsNullOrEmpty(_resultPath))
-                {
-                    TrayMenuResult.Write(_resultPath, failed ? -1 : _result);
-                }
-            }
-            catch (Exception ex) { App.LogCrash("TrayMenu result", ex); }
-            try { Application.Current.Exit(); } catch { }
+            if (ReferenceEquals(sender, _flyout)) Finish(_result);
         }
 
-        private static MenuFlyout Build()
+        internal void Cancel()
         {
-            MenuFlyout flyout = new MenuFlyout();
-            // MenuFlyout 不是 FrameworkElement，没有 RequestedTheme；
-            // 托盘是独立进程，设应用级主题后整个弹层（含子菜单）都会跟。
-            try { AppTheme.ApplyAppLevel(AppTheme.IsDark(AppTheme.Current)); } catch { }
-            foreach (TrayMenuItem it in global::Program.BuildTrayMenuItemsForTray(_resultPath))
-            {
-                flyout.Items.Add(Convert(it, flyout));
-            }
-            return flyout;
+            if (_completed == null) return;
+            _result = 0;
+            try { _flyout?.Hide(); } catch { }
+            Finish(0);
         }
 
-        private static MenuFlyoutItemBase Convert(TrayMenuItem it, MenuFlyout owner)
+        private void Finish(int result)
+        {
+            var done = _completed;
+            if (done == null) return;
+            _completed = null;
+            _ignoreUntil = Environment.TickCount64 + 400;
+            _timer.Stop();
+            _root.Loaded -= OnLoaded;
+            if (_flyout != null) _flyout.Closed -= OnClosed;
+            if (result < 0) ReleaseMenu();
+            try { _anchor.AppWindow.Hide(); } catch { }
+            done(result);
+        }
+
+        internal void ReleaseMenu()
+        {
+            Cancel();
+            _flyout = null;
+            _cachedFolders = null;
+        }
+
+        // 只在托盘弹层连接期间视为活动，避免隐藏锚点短暂失焦时亚克力变为纯色。
+        // 深浅色、高对比度、系统关闭透明效果时的回退和连接释放仍由 WinUI 管理。
+        private sealed class TrayMenuBackdrop : DesktopAcrylicBackdrop
+        {
+            protected override void OnTargetConnected(ICompositionSupportsSystemBackdrop target, XamlRoot root)
+            {
+                base.OnTargetConnected(target, root);
+                KeepMenuActive(target, root);
+            }
+
+            protected override void OnDefaultSystemBackdropConfigurationChanged(ICompositionSupportsSystemBackdrop target, XamlRoot root)
+            {
+                base.OnDefaultSystemBackdropConfigurationChanged(target, root);
+                KeepMenuActive(target, root);
+            }
+
+            private void KeepMenuActive(ICompositionSupportsSystemBackdrop target, XamlRoot root)
+            {
+                var config = GetDefaultSystemBackdropConfiguration(target, root);
+                if (config is { IsInputActive: false }) config.IsInputActive = true;
+            }
+        }
+
+        private MenuFlyoutItemBase Convert(TrayMenuItem it)
         {
             if (it.IsSeparator) { return new MenuFlyoutSeparator(); }
 
             if (it.Children != null)
             {
-                MenuFlyoutSubItem sub = new MenuFlyoutSubItem { Text = it.Text };
+                MenuFlyoutSubItem sub = new MenuFlyoutSubItem { Text = it.Text, MinHeight = MenuItemMinHeight };
                 sub.FocusVisualPrimaryThickness = new Thickness(0);
                 sub.FocusVisualSecondaryThickness = new Thickness(0);
                 if (!string.IsNullOrEmpty(it.Glyph)) { sub.Icon = Glyph(it.Glyph); }
-                foreach (TrayMenuItem c in it.Children) { sub.Items.Add(Convert(c, owner)); }
+                foreach (TrayMenuItem c in it.Children) { sub.Items.Add(Convert(c)); }
                 return sub;
             }
 
@@ -221,6 +270,7 @@ namespace FolderMarker.WinUI3
             {
                 Text = it.Text,
                 IsEnabled = it.Enabled,
+                MinHeight = MenuItemMinHeight,
                 // 菜单一弹出，焦点会落在第一项上；WinUI 默认画一圈 2px 黑框，
                 // 和参考样式不一致（Windows 自己的菜单也不画）。这里关掉焦点框，
                 // 悬停高亮仍然保留，键盘导航照常。
@@ -229,13 +279,16 @@ namespace FolderMarker.WinUI3
             };
             if (!string.IsNullOrEmpty(it.Glyph)) { mi.Icon = Glyph(it.Glyph); }
 
-            int cmd = it.CommandId;
-            mi.Click += (s, e) =>
-            {
-                _result = cmd;
-                try { owner.Hide(); } catch { }
-            };
+            mi.Tag = it.CommandId;
+            mi.Click += OnClicked;
             return mi;
+        }
+
+        private void OnClicked(object sender, RoutedEventArgs args)
+        {
+            if (sender is not MenuFlyoutItem { Tag: int cmd } || _completed == null) return;
+            _result = cmd;
+            try { _flyout.Hide(); } catch { Finish(cmd); }
         }
 
         private static IconElement Glyph(string glyph)

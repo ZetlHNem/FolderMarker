@@ -138,10 +138,19 @@ internal static partial class Program
         return true;
     }
 
-    private static int RefreshAll(string root, bool force)
+    // 托盘手动巡检和后台巡检共用扫描状态；不能并发回收尚在生成的缓存。
+    private static readonly object _refreshGate = new();
+
+    private static int RefreshAll(string root, bool force, CancellationToken stop = default)
     {
+        lock (_refreshGate) return RefreshCore(root, force, stop);
+    }
+
+    private static int RefreshCore(string root, bool force, CancellationToken stop)
+    {
+        if (stop.IsCancellationRequested) return 0;
         // 守护进程巡检是恢复 .fm_tmp 的主要时机（Main 里那次的清单可能不含共享盘新标记）
-        try { RecoverParkedIni(); } catch { }
+        try { RecoverParkedIni(stop); } catch { }
 
         Dictionary<string, string> folders =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -183,9 +192,11 @@ internal static partial class Program
                 int added = 0;
                 foreach (string r in roots)
                 {
-                    if (!TryScanMarkedFolders(r, out var found)) continue;
+                    if (stop.IsCancellationRequested) return 0;
+                    if (!TryScanMarkedFolders(r, out var found, stop)) continue;
                     foreach (string f in found)
                     {
+                        if (stop.IsCancellationRequested) return 0;
                         if (!folders.ContainsKey(f))
                         {
                             AddMarked(f);   // 新发现的，写进清单
@@ -195,6 +206,7 @@ internal static partial class Program
                     }
                 }
 
+                if (stop.IsCancellationRequested) return 0;
                 sw.Stop();
                 int configured = _rootScanSettingMinutes > 0
                     ? _rootScanSettingMinutes : DefaultRootScanMinutes;
@@ -223,6 +235,7 @@ internal static partial class Program
 
         foreach (string f in folders.Keys)
         {
+            if (stop.IsCancellationRequested) return n;
             try
             {
                 if (autoRules.Count > 0 && !IsImportedFolderIcon(f))
@@ -334,6 +347,7 @@ internal static partial class Program
             int removed = 0;
             foreach (string g in ghosts)
             {
+                if (stop.IsCancellationRequested) return n;
                 try
                 {
                     string ini = Path.Combine(Io(g), "desktop.ini");
@@ -358,6 +372,7 @@ internal static partial class Program
 
         // 有文件夹这轮没读到（共享盘离线），它的缓存不在 live 里。
         // 这时候做回收会把还能用的图标当孤儿删掉，等它恢复再清。
+        if (stop.IsCancellationRequested) return n;
         if (skipped == 0)
         {
             // 巡检期间可能有新条目录入。只在清单仍完整且没有漏扫项时回收。
@@ -465,7 +480,7 @@ internal static partial class Program
 
     /// <summary>防止有人把整个盘当根 import，最多扫这么多目录（正常共享盘几百到几千个）</summary>
     private const int MaxScanDirs = 20000;
-    private static bool TryScanMarkedFolders(string root, out List<string> found)
+    private static bool TryScanMarkedFolders(string root, out List<string> found, CancellationToken stop = default)
     {
         found = new List<string>();
         try
@@ -476,8 +491,8 @@ internal static partial class Program
                 return false;
             }
             int scanned = 0;
-            ScanDir(Io(Plain(root)), 0, 8, found, ref scanned);
-            return true;
+            ScanDir(Io(Plain(root)), 0, 8, found, ref scanned, stop);
+            return !stop.IsCancellationRequested;
         }
         catch (Exception ex)
         {
@@ -486,9 +501,9 @@ internal static partial class Program
         }
     }
 
-    private static void ScanDir(string dir, int depth, int maxDepth, List<string> found, ref int scanned)
+    private static void ScanDir(string dir, int depth, int maxDepth, List<string> found, ref int scanned, CancellationToken stop)
     {
-        if (depth > maxDepth || ++scanned > MaxScanDirs) return;
+        if (stop.IsCancellationRequested || depth > maxDepth || ++scanned > MaxScanDirs) return;
         try
         {
             string ini = Path.Combine(dir, "desktop.ini");
@@ -515,7 +530,8 @@ internal static partial class Program
                     continue;
                 }
 
-                ScanDir(sub, depth + 1, maxDepth, found, ref scanned);
+                if (stop.IsCancellationRequested) return;
+                ScanDir(sub, depth + 1, maxDepth, found, ref scanned, stop);
             }
         }
         // 根目录不能枚举时导入必须失败；部分子目录无权限时保留可读的结果。
@@ -675,7 +691,7 @@ internal static partial class Program
     /// 只读目录项和 desktop.ini，不读文件内容；跳过系统/隐藏/依赖目录；
     /// 不用父目录 mtime 剪掉子树：深层复制并不会更新祖先的 mtime。
     /// </summary>
-    private static int RunAutoDemark(bool force)
+    private static int RunAutoDemark(bool force, CancellationToken stop = default)
     {
         if (!force && GetSettingInt("AutoCleanCopies", 1) == 0) { return 0; }
 
@@ -694,7 +710,8 @@ internal static partial class Program
                 try
                 {
                     if (di.DriveType != DriveType.Fixed || !di.IsReady) { continue; }
-                    DemarkWalk(di.RootDirectory.FullName, 0, 8, ref scanned, ref reverted, ref failed);
+                    if (stop.IsCancellationRequested) return 0;
+                    DemarkWalk(di.RootDirectory.FullName, 0, 8, ref scanned, ref reverted, ref failed, stop);
                 }
                 catch (Exception ex) { failed++; TryLog(ex); }
             }
@@ -702,6 +719,7 @@ internal static partial class Program
         catch (Exception ex) { failed++; TryLog(ex); }
 
         sw.Stop();
+        if (stop.IsCancellationRequested) return 0; // 中途取消不能推进全盘清理时间戳
         _lastAutoDemark = started;
         SaveAutoDemarkStamp();
 
@@ -747,129 +765,110 @@ internal static partial class Program
     }
 
 #if FM_WINUI3
-    /// <summary>
-    /// 托盘常驻开着，守护进程一起来就把托盘带上。
-    /// 否则「装完 / 开机自启」这两条路上没有任何人拉起托盘，用户必须先打开一次管理台
-    /// （MainWindow 里那次 EnsureTrayRunning）才看得到图标 —— 观感上就是「托盘要手动召唤」。
-    /// 已有实例时新进程会被 FolderMarkerTraySingleton 挡掉，秒退，无害。
-    /// </summary>
-    private static void SpawnTrayIfResident()
+    internal static void RunResidentWatch(int seconds, CancellationToken stop, WaitHandle reload)
     {
-        try
-        {
-            if (!TrayAutoStartOn()) { return; }
-            string exe = System.Diagnostics.Process.GetCurrentProcess().MainModule?.FileName;
-            if (string.IsNullOrEmpty(exe)) { return; }
-            var psi = new System.Diagnostics.ProcessStartInfo(exe, "tray")
-            {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                WorkingDirectory = DataDirPath()
-            };
-            System.Diagnostics.Process.Start(psi);
-        }
-        catch { }
+        try { RunWatch(seconds, stop, reload); }
+        catch (Exception ex) { TryLog(ex); }
     }
 #endif
 
-    /// <summary>后台守护：登录自启，开机先全量补齐，之后定时巡检（缺了补、内容变了重画）</summary>
-    private static int RunWatch(int seconds)
+    // 仅在工作线程运行。停止和修改间隔均可唤醒长达一小时的等待。
+    private static int RunWatch(int seconds, CancellationToken stop = default, WaitHandle reload = null)
     {
-        if (seconds < 10) { seconds = 10; }
-        if (seconds > 3600) { seconds = 3600; }
-
-        bool created;
-        using (System.Threading.Mutex m =
-            new System.Threading.Mutex(true, "FolderMarkerWatchSingleton", out created))
+        using var m = new Mutex(true, "FolderMarkerWatchSingleton", out bool created);
+        if (!created) return 0;
+        if (stop.IsCancellationRequested) { m.ReleaseMutex(); return 0; }
+        try
         {
-            if (!created)
-            {
-                return 0;   // 已经有一个在跑
-            }
-            StartWatchPump();
-
-            // 把 PID 落盘：管理台的「停止守护」只按这个 PID 杀进程，
-            // 不会再顺手把正在标色/批量处理的无窗口子进程一起打死。
+            var signals = reload == null ? new[] { stop.WaitHandle } : new[] { stop.WaitHandle, reload };
             try
             {
-                File.WriteAllText(Io(WatchPidPath()),
-                    System.Diagnostics.Process.GetCurrentProcess().Id.ToString(),
-                    new UTF8Encoding(false));
+                Directory.CreateDirectory(DataDirPath());
+                File.WriteAllText(Io(WatchPidPath()), Environment.ProcessId.ToString(), new UTF8Encoding(false));
             }
-            catch { }
+            catch (Exception ex) { TryLog(ex); }
 
-#if FM_WINUI3
-            SpawnTrayIfResident();
-#endif
-
-            try
+            lock (_refreshGate)
             {
-                // 设置页里的扫描间隔：启动时应用一次
-                _rootScanSettingMinutes = Math.Max(1,
-                    GetSettingInt("RootScanMinutes", DefaultRootScanMinutes));
+                _rootScanSettingMinutes = Math.Max(1, GetSettingInt("RootScanMinutes", DefaultRootScanMinutes));
                 _rootScanInterval = TimeSpan.FromMinutes(_rootScanSettingMinutes);
+                _nextRootScanAt = DateTime.MinValue;
+            }
 
-                // 自动清理副本：首次安装（还没有时间戳）等 5 分钟避开开机高峰；
-                // 之后先等 30 秒；RunAutoDemark 内部再按持久时间戳节流全量遍历。
-                LoadAutoDemarkStamp();
-                _autoDemarkAfter = _lastAutoDemark > DateTime.MinValue
-                    ? DateTime.UtcNow.AddSeconds(30)
-                    : DateTime.UtcNow.AddMinutes(5);
+            // 自动清理副本：首次安装（还没有时间戳）等 5 分钟避开开机高峰；
+            // 之后先等 30 秒；RunAutoDemark 内部再按持久时间戳节流全量遍历。
+            LoadAutoDemarkStamp();
+            _autoDemarkAfter = _lastAutoDemark > DateTime.MinValue
+                ? DateTime.UtcNow.AddSeconds(30)
+                : DateTime.UtcNow.AddMinutes(5);
 
-                // 开机先强制全量重画一次 —— 相当于「重启后重新获取」，
-                // 之后即使缓存被清、内容被改，也不会出现旧预览或缺图。
-                try { RefreshAll(null, true); }
-                catch (Exception ex) { DebugLog("watch 开机全量刷新失败: " + ex.Message); }
-                try { RebuildWatchers(ReadMarkedNormalized()); }
-                catch (Exception ex) { DebugLog("watch 建立 watcher 失败: " + ex.Message); }
+            // 开机先强制全量重画一次 —— 相当于「重启后重新获取」，
+            // 之后即使缓存被清、内容被改，也不会出现旧预览或缺图。
+            try { RefreshAll(null, true, stop); }
+            catch (Exception ex) { DebugLog("watch 开机全量刷新失败: " + ex.Message); }
+            if (stop.IsCancellationRequested) return 0;
+            try { RebuildWatchers(ReadMarkedNormalized(), stop); }
+            catch (Exception ex) { DebugLog("watch 建立 watcher 失败: " + ex.Message); }
 
-                while (true)
+            while (!stop.IsCancellationRequested)
+            {
+                // 每轮重读设置，设置页改完不用重启进程就能生效（最长等一轮）
+                int iv = GetSettingInt("WatchInterval", seconds);
+                if (iv < 10) { iv = 10; }
+                if (iv > 3600) { iv = 3600; }
+
+                // 只有用户真的改过设置才重置（大根自适应出的 30 分钟不该被打回）。
+                // 同时把 deadline 清零，让新间隔立刻生效，不用等旧倒计时走完。
+                int scanMin = Math.Max(1,
+                    GetSettingInt("RootScanMinutes", DefaultRootScanMinutes));
+                lock (_refreshGate)
                 {
-                    // 每轮重读设置，设置页改完不用重启进程就能生效（最长等一轮）
-                    int iv = GetSettingInt("WatchInterval", seconds);
-                    if (iv < 10) { iv = 10; }
-                    if (iv > 3600) { iv = 3600; }
-
-                    // 只有用户真的改过设置才重置（大根自适应出的 30 分钟不该被打回）。
-                    // 同时把 deadline 清零，让新间隔立刻生效，不用等旧倒计时走完。
-                    int scanMin = Math.Max(1,
-                        GetSettingInt("RootScanMinutes", DefaultRootScanMinutes));
                     if (scanMin != _rootScanSettingMinutes)
                     {
                         _rootScanSettingMinutes = scanMin;
                         _rootScanInterval = TimeSpan.FromMinutes(scanMin);
                         _nextRootScanAt = DateTime.MinValue;
                     }
-
-                    System.Threading.Thread.Sleep(iv * 1000);
-
-                    // 托盘里可暂停：暂停时只跳过巡检，watcher 即时响应照常
-                    if (GetSettingInt("Paused", 0) == 1) { continue; }
-
-                    try { RefreshAll(null, false); }
-                    catch (Exception ex) { DebugLog("watch 巡检失败: " + ex.Message); }
-
-                    // 每分钟检查是否到期；完整遍历由 RunAutoDemark 节流到 30 分钟。
-                    try
-                    {
-                        if (DateTime.UtcNow >= _autoDemarkAfter &&
-                            (DateTime.UtcNow - _lastAutoDemark) > TimeSpan.FromMinutes(1))
-                        {
-                            RunAutoDemark(false);
-                        }
-                    }
-                    catch (Exception ex) { DebugLog("watch 自动清理副本失败: " + ex.Message); }
-
-                    try { RebuildWatchers(ReadMarkedNormalized()); }
-                    catch (Exception ex) { DebugLog("watch 重建 watcher 失败: " + ex.Message); }
                 }
+
+                int signal = WaitHandle.WaitAny(signals, iv * 1000);
+                if (signal == 0) break;
+                if (signal == 1) continue;
+
+                // 托盘里可暂停：暂停时只跳过巡检，watcher 即时响应照常
+                if (GetSettingInt("Paused", 0) == 1) { continue; }
+
+                try { RefreshAll(null, false, stop); }
+                catch (Exception ex) { DebugLog("watch 巡检失败: " + ex.Message); }
+
+                if (stop.IsCancellationRequested) break;
+                // 每轮检查是否到期；完整遍历由 RunAutoDemark 节流到 30 分钟。
+                try
+                {
+                    if (DateTime.UtcNow >= _autoDemarkAfter &&
+                        (DateTime.UtcNow - _lastAutoDemark) > TimeSpan.FromMinutes(1))
+                    {
+                        RunAutoDemark(false, stop);
+                    }
+                }
+                catch (Exception ex) { DebugLog("watch 自动清理副本失败: " + ex.Message); }
+
+                if (stop.IsCancellationRequested) break;
+                try { RebuildWatchers(ReadMarkedNormalized(), stop); }
+                catch (Exception ex) { DebugLog("watch 重建 watcher 失败: " + ex.Message); }
             }
-            finally
+            return 0;
+        }
+        finally
+        {
+            StopWatchPump();
+            lock (_refreshGate)
             {
+                _rootScanSettingMinutes = -1;
                 try { File.Delete(Io(WatchPidPath() + ".scan")); } catch { }
-                try { File.Delete(Io(WatchPidPath())); }
-                catch { }
+                try { File.Delete(Io(WatchPidPath())); } catch { }
             }
+            m.ReleaseMutex();
         }
     }
 
@@ -898,7 +897,7 @@ internal static partial class Program
         return list;
     }
 
-    private static void RebuildWatchers(List<string> folders)
+    private static void RebuildWatchers(List<string> folders, CancellationToken stop = default)
     {
         // 泵随 watcher 一起启动（守护进程和 selftest 都可能先建 watcher）
         StartWatchPump();
@@ -908,6 +907,7 @@ internal static partial class Program
             List<string> dead = new List<string>();
             foreach (KeyValuePair<string, FileSystemWatcher> kv in _watchers)
             {
+                if (stop.IsCancellationRequested) return;
                 bool alive = false;
                 foreach (string f in folders)
                 {
@@ -923,6 +923,7 @@ internal static partial class Program
 
             foreach (string f in folders)
             {
+                if (stop.IsCancellationRequested) return;
                 if (_watchers.ContainsKey(f)) { continue; }
                 if (f.StartsWith(@"\", StringComparison.Ordinal)) { continue; }   // UNC 交给轮询
                 try
@@ -939,7 +940,8 @@ internal static partial class Program
                     w.Deleted += WatcherOnFsEvent;
                     w.Renamed += WatcherOnFsEvent;
                     w.Error += WatcherOnFsError;
-                    w.EnableRaisingEvents = true;
+                    try { w.EnableRaisingEvents = true; }
+                    catch { w.Dispose(); throw; }
                     _watchers[f] = w;
                 }
                 catch { }

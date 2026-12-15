@@ -126,24 +126,6 @@ namespace FolderMarker.WinUI3
             Application.Start((p) => new App());
         }
 
-        /// <summary>由 ProgramEntry.Main 在无参数时调用，启动 WinUI 3 管理台。</summary>
-        public static void StartGui()
-        {
-            _pickerFolder = null;
-            _mode = null;
-
-            // 单实例：已有管理台就把它的窗口叫到前台，本进程直接退出，
-            // 避免任务栏里堆出好几个「文件夹标记」。
-            if (!ManagerInstance.TryAcquire())
-            {
-                ManagerInstance.ActivateExisting(Array.Exists(Environment.GetCommandLineArgs(),
-                    arg => arg.Equals("--page=general", StringComparison.OrdinalIgnoreCase)));
-                return;
-            }
-
-            Application.Start((p) => new App());
-        }
-
         /// <summary>安装包解压到临时目录后，用它拉起安装界面。</summary>
         public static void StartSetup(string readyFlag)
         {
@@ -184,7 +166,8 @@ namespace FolderMarker.WinUI3
 
             if (!string.IsNullOrEmpty(_trayMenuResult))
             {
-                TrayMenuWindow.ShowAndExit(_trayMenuResult, _trayMenuX, _trayMenuY);
+                _menu = new TrayMenuWindow();
+                _menu.ShowAndExit(_trayMenuResult, _trayMenuX, _trayMenuY);
                 return;
             }
 
@@ -235,19 +218,7 @@ namespace FolderMarker.WinUI3
                 return;
             }
 
-            try
-            {
-                var main = new MainWindow();
-                _window = main;
-                CurrentMain = main;
-                try { MainWindowHandle = WinRT.Interop.WindowNative.GetWindowHandle(_window); } catch { }
-                _window.Activate();
-            }
-            catch (Exception ex)
-            {
-                LogCrash("MainWindow", ex);
-                throw;
-            }
+            LaunchResident();
         }
     }
 }

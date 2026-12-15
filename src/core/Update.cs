@@ -315,6 +315,9 @@ internal static partial class Program
         return ex.Message;
     }
 
+    // UpdateUiState 已在后台线程执行检查；只有用户确认后的安装才需要独立进程。
+    internal static bool CheckUpdateForUi() => CmdUpdate(new[] { "update" }) == 0;
+
     /// <summary>命令行：update 检查版本，update install 直接下载安装</summary>
     private static int CmdUpdate(string[] args)
     {

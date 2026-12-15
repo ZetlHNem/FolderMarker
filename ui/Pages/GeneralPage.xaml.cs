@@ -84,6 +84,19 @@ namespace FolderMarker.WinUI3.Pages
             }
         }
 
+        internal void RefreshBackgroundStatus()
+        {
+            bool previous = _loading;
+            _loading = true;
+            try
+            {
+                PauseSwitch.IsOn = Engine.Paused;
+                WatcherState.Text = App.WatchStopping ? "停止中" : !Engine.IsWatcherRunning() ? "已停止"
+                    : PauseSwitch.IsOn ? "已暂停" : "运行中";
+            }
+            finally { _loading = previous; }
+        }
+
         private void SyncFromSettings()
         {
             try
@@ -149,8 +162,7 @@ namespace FolderMarker.WinUI3.Pages
                 CacheValue.Text = (cacheBytes / 1024.0 / 1024.0).ToString("0.0") + " MB";
                 CacheLabel.Text = "图标缓存 · " + cacheFiles + " 个文件";
 
-                WatcherState.Text = Engine.Paused ? "已暂停"
-                    : Engine.IsWatcherRunning() ? "运行中" : "已停止";
+                RefreshBackgroundStatus();
             }
             catch { }
         }
@@ -189,7 +201,7 @@ namespace FolderMarker.WinUI3.Pages
         {
             if (_loading) return;
             Engine.TrayResident = TraySwitch.IsOn;
-            if (TraySwitch.IsOn) { Engine.EnsureTrayRunning(); }
+            App.SetTrayVisible(TraySwitch.IsOn);
 
             UpdateSilentAvailability();
             RefreshStats();

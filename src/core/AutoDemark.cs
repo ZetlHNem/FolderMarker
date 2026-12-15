@@ -7,9 +7,9 @@ internal static partial class Program
 
     // Kept separate so regressions can scan an isolated tree, never a user's drive.
     private static void DemarkWalk(string dir, int depth, int maxDepth,
-        ref int scanned, ref int reverted, ref int failed)
+        ref int scanned, ref int reverted, ref int failed, System.Threading.CancellationToken stop = default)
     {
-        if (depth > maxDepth || scanned >= AutoDemarkMaxDirs) { return; }
+        if (stop.IsCancellationRequested || depth > maxDepth || scanned >= AutoDemarkMaxDirs) { return; }
         try
         {
             if ((File.GetAttributes(Io(dir)) & FileAttributes.ReparsePoint) != 0) { return; }
@@ -38,8 +38,9 @@ internal static partial class Program
             }
             foreach (string sub in Directory.EnumerateDirectories(Io(dir)))
             {
+                if (stop.IsCancellationRequested) return;
                 if (SkipAutoDemarkDir(Path.GetFileName(sub))) { continue; }
-                DemarkWalk(sub, depth + 1, maxDepth, ref scanned, ref reverted, ref failed);
+                DemarkWalk(sub, depth + 1, maxDepth, ref scanned, ref reverted, ref failed, stop);
             }
         }
         catch (Exception ex) { TryLog(ex); }

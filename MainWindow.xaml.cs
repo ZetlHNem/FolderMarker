@@ -22,7 +22,7 @@ namespace FolderMarker.WinUI3
     {
         private Windows.UI.ViewManagement.UISettings _systemThemeSettings;
         private NotificationStack _notifications;
-        public MainWindow()
+        public MainWindow(string wanted = null)
         {
             this.InitializeComponent();
             RootGrid.Loaded += (s, e) =>
@@ -51,10 +51,6 @@ namespace FolderMarker.WinUI3
             {
                 _ = UiContinuationSelfTest();
             }
-
-            // 托盘常驻开着才拉起托盘；关掉就是不想要图标，别自作主张给人家塞一个。
-            // （已有实例会被 FolderMarkerTraySingleton 互斥体挡掉，秒退，无害）
-            if (Engine.TrayResident) { Engine.EnsureTrayRunning(); }
 
             // 主题：0 跟随系统 / 1 浅色 / 2 深色（写入 settings.txt，和引擎共享）
             int theme = 0;
@@ -163,12 +159,7 @@ namespace FolderMarker.WinUI3
             }
             catch { }
 
-            // 支持 --page=<tag> 直接打开指定页（便于自测/截图），默认标记清单
-            string wanted = null;
-            foreach (var arg in Environment.GetCommandLineArgs())
-                if (arg.StartsWith("--page=", StringComparison.OrdinalIgnoreCase))
-                    wanted = arg.Substring(7);
-
+            // 每次从常驻进程新建窗口时仅使用本次请求的页面，而非进程启动时的命令行。
             NavigationViewItem target = null;
             if (!string.IsNullOrEmpty(wanted))
             {
@@ -193,13 +184,14 @@ namespace FolderMarker.WinUI3
         private async Task CheckUpdateOnStartup()
         {
             await Task.Delay(1800);
-            if (Engine.GetSetting("AutoUpdate", 1) == 1) await CheckUpdateAsync(startup: true);
+            if (App.CurrentMain == this && Engine.GetSetting("AutoUpdate", 1) == 1) await CheckUpdateAsync(startup: true);
         }
 
         internal async Task CheckUpdateAsync(bool startup = false)
         {
             async Task<bool> Confirm(string latest)
             {
+                if (App.CurrentMain != this || RootGrid.XamlRoot == null) return false;
                 var dlg = new ContentDialog
                 {
                     XamlRoot = RootGrid.XamlRoot,
@@ -213,13 +205,15 @@ namespace FolderMarker.WinUI3
             }
 
             var (result, detail) = await UpdateUiState.RunAsync(
-                cmd => Engine.RunEngine(cmd, true), () => Engine.ReadLogTail("update.log", 12), Confirm);
+                cmd => cmd == "update" ? global::Program.CheckUpdateForUi() : Engine.RunEngine(cmd, true),
+                () => Engine.ReadLogTail("update.log", 12), Confirm);
+            if (App.CurrentMain != this && result != UpdateResult.Started) return;
             string title, message;
             switch (result)
             {
                 case UpdateResult.Started:
                     await Task.Delay(600); // 让常规页渲染安装状态，再释放文件锁
-                    Application.Current.Exit();
+                    App.ShutdownResident();
                     return;
                 case UpdateResult.InstallFailed:
                     title = "更新失败";
@@ -336,13 +330,12 @@ namespace FolderMarker.WinUI3
         // 都是错的：那块根本不走主窗口的 GDI 擦除路径。
         // 社区与微软官方都确认的唯一有效缓解：把窗口类背景刷设成主题底色，
         // 露出的帧就是页面颜色而非刺眼的白/黑。画刷由窗口类持有，必须常驻不删。
-        private IntPtr _resizeBgBrush = IntPtr.Zero;   // 常驻，不 DeleteObject
+        private static IntPtr _darkBrush, _lightBrush; // 按窗口类复用，关闭重开管理台不会累积 GDI 句柄
         private bool _eraseDark;                       // 当前深浅色（ctor/ApplyTheme 维护）
 
         /// <summary>
         /// 把窗口类背景刷设成当前主题底色（浅 F3F3F3 / 深 202020），
-        /// 拖拽 resize 露出的帧就是页面色。画刷常驻；换主题时新建,
-        /// 旧的不删（进程生命周期内最多两个 brush，泄漏可忽略，删了会被类引用成无效句柄）。
+        /// 拖拽 resize 露出的帧就是页面色。深浅色各保留一把画刷供窗口类复用。
         /// </summary>
         private void ApplyResizeBackground()
         {
@@ -351,8 +344,9 @@ namespace FolderMarker.WinUI3
                 var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
                 if (hwnd == IntPtr.Zero) { return; }
                 // COLORREF = 0x00BBGGRR；F3F3F3 灰度 R=G=B，字节序无关
-                _resizeBgBrush = CreateSolidBrush(_eraseDark ? 0x00202020u : 0x00F3F3F3u);
-                SetClassLongPtr(hwnd, GCLP_HBRBACKGROUND, _resizeBgBrush);
+                ref IntPtr brush = ref (_eraseDark ? ref _darkBrush : ref _lightBrush);
+                if (brush == IntPtr.Zero) brush = CreateSolidBrush(_eraseDark ? 0x00202020u : 0x00F3F3F3u);
+                SetClassLongPtr(hwnd, GCLP_HBRBACKGROUND, brush);
             }
             catch { }
         }
@@ -371,11 +365,6 @@ namespace FolderMarker.WinUI3
 
             _minSizeWndProc = (hWnd, msg, wParam, lParam) =>
             {
-                if (msg != 0 && msg == ManagerInstance.ShowGeneralMessage)
-                {
-                    DispatcherQueue.TryEnqueue(() => NavigateTo("general"));
-                    return IntPtr.Zero;
-                }
                 if (msg == WM_NCLBUTTONDBLCLK)
                 {
                     try
@@ -718,7 +707,13 @@ namespace FolderMarker.WinUI3
             args.Handled = true;
         }
 
-        private void NavigateTo(string tag)
+        internal void RefreshBackgroundStatus()
+        {
+            if (ContentFrame.Content is DaemonPage daemon) daemon.Refresh();
+            if (ContentFrame.Content is GeneralPage general) general.RefreshBackgroundStatus();
+        }
+
+        internal void NavigateTo(string tag)
         {
             foreach (var obj in Nav.MenuItems)
             {

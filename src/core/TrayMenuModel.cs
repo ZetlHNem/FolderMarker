@@ -1,9 +1,7 @@
 #if FM_WINUI3
 using System.Collections.Generic;
 
-// 托盘菜单的数据模型：经典 Win32 菜单和 WinUI 3 MenuFlyout 共用一份定义，
-// 保证两条路径（WinUI 正常 / 回退原生）命令 id 与顺序完全一致。
-
+// WinUI 托盘菜单模型：命令编号与显示时捕获的文件夹快照配对。
 internal sealed class TrayMenuItem
 {
     public string Text = "";

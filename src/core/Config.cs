@@ -18,7 +18,7 @@ internal static partial class Program
     // 现在统一到 settings.txt；settings.ini 只作为升级兜底读一次。
 
     /// <summary>程序版本号（与 FolderMarker.iss 的 MyAppVersion 保持一致）</summary>
-    private const string AppVersion = "3.0.8";
+    private const string AppVersion = "3.0.9";
 
     private static string SettingsPath()
     {
@@ -103,7 +103,13 @@ internal static partial class Program
         return fallback;
     }
 
-    private static void SetSetting(string key, string value)
+    internal static void SetSetting(string key, string value)
+    {
+        // 托盘、设置页和巡检已在同一进程中，不能在文件重写途中读到空设置。
+        lock (_settingsCacheLock) WriteSetting(key, value);
+    }
+
+    private static void WriteSetting(string key, string value)
     {
         try
         {
@@ -136,15 +142,6 @@ internal static partial class Program
             InvalidateSettingsCache();
         }
         catch { }
-    }
-
-    /// <summary>
-    /// 托盘常驻是否开启。3.0 统一启动入口后它不再是 Run 项，而是 settings 里的运行时开关：
-    /// 登录时起不起托盘由 boot 读这个值决定，设置页关掉时托盘进程也会自己退出。
-    /// </summary>
-    private static bool TrayAutoStartOn()
-    {
-        return GetSettingInt("TrayResident", 1) == 1;
     }
 
     /// <summary>

@@ -6,8 +6,7 @@ using System.Text;
 
 namespace FolderMarker.WinUI3.Services
 {
-    // The tray can outlive the launcher and its TEMP directory. Keep command
-    // exchange in the application's persistent data tree, not inherited TEMP.
+    // 仅供旧版 traymenu 命令和独立菜单探针使用。常驻菜单不交换文件。
     internal static class TrayMenuResult
     {
         internal static string CreatePath(string dataDirectory)

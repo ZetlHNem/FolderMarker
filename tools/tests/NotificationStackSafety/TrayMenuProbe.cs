@@ -6,6 +6,8 @@ using System.Reflection;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 
@@ -13,38 +15,62 @@ namespace FolderMarker.WinUI3
 {
     internal sealed partial class StackProbeApp
     {
+        private async Task VerifyTrayMenuAppearance(MenuFlyout menu)
+        {
+            var rows = menu.Items.Where(i => i is MenuFlyoutItem or MenuFlyoutSubItem).ToArray();
+            Check(rows.OfType<MenuFlyoutSubItem>().Any() && rows.OfType<MenuFlyoutItem>().Any() &&
+                rows.All(i => VisualStateManager.GoToState(i, "NarrowPadding", false)),
+                "tray exercises mouse padding for commands and submenus");
+            await Task.Delay(100);
+            Check(rows.All(i => i.ActualHeight >= 40 && i.MinHeight == 40 && double.IsNaN(i.Height)),
+                "tray rows keep 40 DIP minimum without fixing text height");
+            Check(menu.Items.OfType<MenuFlyoutSeparator>().All(i => i.ActualHeight > 0 && i.ActualHeight < 10),
+                "tray separators keep native spacing");
+            Check(rows.OfType<MenuFlyoutSubItem>().SelectMany(s => s.Items).OfType<MenuFlyoutItem>().All(i => i.MinHeight == 40),
+                "folder commands use the same minimum height");
+            DependencyObject element = menu.Items[0];
+            while (element != null && element is not MenuFlyoutPresenter) element = VisualTreeHelper.GetParent(element);
+            Check(element is MenuFlyoutPresenter presenter && (!DesktopAcrylicController.IsSupported() ||
+                (menu.MenuFlyoutPresenterStyle != null && presenter.SystemBackdrop is DesktopAcrylicBackdrop)),
+                "tray uses the native acrylic presenter when supported");
+        }
+
         private async Task VerifyTrayMenuCommands()
         {
-            const BindingFlags flags = BindingFlags.Static | BindingFlags.NonPublic;
-            var type = typeof(TrayMenuWindow);
-            var result = type.GetField("_result", flags);
-            result.SetValue(null, 0);
-            var menu = (MenuFlyout)type.GetMethod("Build", flags).Invoke(null, null);
-            var anchor = new Button { Content = "Tray menu probe" };
-            var window = new Window { Content = anchor };
-            var trace = new List<string>();
-            int closedResult = -99;
-            var item = menu.Items.OfType<MenuFlyoutItem>().Single(i => i.Text == "打开管理");
-            menu.Closed += (s, e) => { closedResult = (int)result.GetValue(null); trace.Add("Closed result=" + closedResult); };
-            item.Click += (s, e) => trace.Add("Click result=" + result.GetValue(null));
+            var host = new TrayMenuWindow();
+            var results = new List<int>();
+            var field = typeof(TrayMenuWindow).GetField("_flyout", BindingFlags.Instance | BindingFlags.NonPublic);
+            MenuFlyout CurrentMenu() => (MenuFlyout)field.GetValue(host);
+            var folders = new List<string> { @"C:\Probe\alpha" };
             try
             {
-                window.Activate();
-                await Task.Delay(120);
-                menu.ShowAt(anchor);
-                await Task.Delay(120);
+                host.Open(folders, 120, 120, results.Add);
+                await Task.Delay(200);
+                var menu = CurrentMenu();
+                host.Open(new List<string>(), 120, 120, _ => results.Add(-99));
+                Check(menu.IsOpen && ReferenceEquals(menu, CurrentMenu()), "repeated tray click does not stack menus");
+                await VerifyTrayMenuAppearance(menu);
+                var item = menu.Items.OfType<MenuFlyoutItem>().Single(i => i.Text == "打开管理");
                 var peer = FrameworkElementAutomationPeer.CreatePeerForElement(item) ?? new MenuFlyoutItemAutomationPeer(item);
                 ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
-                await Task.Delay(160);
-                File.WriteAllLines(Path.Combine(Output, "tray-menu-events.txt"), trace);
-                Check((int)result.GetValue(null) == 1, "real tray menu item click records the open command without dispatching it");
-                Check(closedResult == 1, "tray menu close sees the selected command instead of cancellation");
+                await Task.Delay(300);
+                Check(results.SequenceEqual(new[] { 1 }), "menu returns the selected command exactly once without dispatching it");
+                host.Open(new List<string>(folders), 120, 120, results.Add);
+                await Task.Delay(180);
+                Check(menu.IsOpen && ReferenceEquals(menu, CurrentMenu()), "unchanged tray menu reuses controls and anchor");
+                await VerifyTrayMenuAppearance(menu);
+                host.Cancel();
+                await Task.Delay(250);
+                Check(results.SequenceEqual(new[] { 1, 0 }), "cancel never repeats the previous command");
+                host.Open(new List<string> { @"C:\Probe\bravo" }, 120, 120, results.Add);
+                await Task.Delay(180);
+                var first = (MenuFlyoutSubItem)CurrentMenu().Items[0];
+                Check(((MenuFlyoutItem)first.Items[0]).Text == "bravo", "same-length folder change replaces cached menu");
+                host.ReleaseMenu();
+                Check(CurrentMenu() == null && results.SequenceEqual(new[] { 1, 0, 0 }), "tray removal releases menu without dispatch");
+                File.WriteAllLines(Path.Combine(Output, "tray-menu-events.txt"), results.Select(x => "Closed result=" + x));
             }
-            finally
-            {
-                menu.Hide();
-                window.Close();
-            }
+            finally { host.ReleaseMenu(); }
         }
     }
 }

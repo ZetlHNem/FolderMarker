@@ -22,11 +22,15 @@
 
 NotificationStackSafety 的纯模型项目显式列出四个编译文件；WinUIProbe、MarksSelectionProbe、WindowTitleBarProbe、TrayMenuProbe 仅由 WinUIProbe.targets 加入独立界面探针，新增界面测试不会混入模型项目。
 
-### 托盘菜单命令传递
+### 单进程常驻与托盘菜单
 
-2026-12-05 确认安装版托盘继承了启动工具的 TEMP 路径；工具清理目录后，菜单结果写入失败且异常被忽略，所有点击都无法传回托盘。正式代码改用数据目录下的 runtime/tray-menu，每次使用独立文件并在读取后删除；写入前补建目录，双方失败均记录日志。
+```powershell
+& .\tools\dotnet\dotnet.exe run --project .\tools\tests\ResidentSafety -c Release --no-launch-profile
+```
 
-TrayMenuSafety 直接编译正式 TrayMenuResult，11 项检查覆盖清单顺序快照、快照丢失、稳定路径、独立文件、目录丢失恢复、命令编号、取消及无效结果/读写失败。真实 WinUI 探针还检查实际菜单项 Click 保存命令、Closed 看到正确命令的事件顺序。
+`ResidentSafety` 直接编译 `WatchService` 和常驻入口的页面映射。用可控的工作负载测试后台 STA、取消、间隔唤醒、快速重启和提前结束，不创建真实托盘、不读写用户数据。`NotificationStackSafety/TrayMenuProbe.cs` 在真实 WinUI 探针里验证首次和复用时的鼠标紧凑状态、40 DIP 最小行高、分隔线、亚克力背景、重复右键、点击只回调一次、取消、菜单复用、同长度清单变更和托盘关闭释放。
+
+常驻托盘不再启动 `traymenu` 或交换文件。下列测试仅验证旧命令兼容性，不代表常驻进程的端到端验证。
 
 ~~~powershell
 & .\tools\dotnet\dotnet.exe run --project .\tools\tests\TrayMenuSafety\TrayMenuSafety.csproj --configuration Release --no-launch-profile

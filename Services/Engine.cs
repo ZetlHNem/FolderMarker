@@ -124,30 +124,7 @@ namespace FolderMarker.WinUI3.Services
             return fallback;
         }
 
-        public static void SetSetting(string key, int value)
-        {
-            try
-            {
-                var lines = new List<string>();
-                bool replaced = false;
-                if (File.Exists(SettingsPath))
-                {
-                    foreach (var line in File.ReadAllLines(SettingsPath, Encoding.UTF8))
-                    {
-                        int eq = line.IndexOf('=');
-                        if (eq > 0 && line.Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
-                        {
-                            lines.Add(key + "=" + value);
-                            replaced = true;
-                        }
-                        else lines.Add(line);
-                    }
-                }
-                if (!replaced) lines.Add(key + "=" + value);
-                File.WriteAllLines(SettingsPath, lines.ToArray(), new UTF8Encoding(false));
-            }
-            catch { }
-        }
+        public static void SetSetting(string key, int value) => global::Program.SetSetting(key, value.ToString());
 
         // ---------------- 开机自启 / 托盘常驻 ----------------
         // 只保留「一条」开机启动项，指向程序自己的启动入口 boot。
@@ -188,7 +165,7 @@ namespace FolderMarker.WinUI3.Services
 
         /// <summary>
         /// 托盘常驻：只在通知区域显示图标。这是运行时设置，不是开机项 ——
-        /// 登录时起不起托盘由 boot 读这个值决定；关掉时托盘进程自己退出。
+        /// 登录时起不起托盘由 boot 读这个值决定；关掉时只注销图标。
         /// </summary>
         public static bool TrayResident
         {
@@ -223,22 +200,6 @@ namespace FolderMarker.WinUI3.Services
             }
             catch { }
             SetSetting("RunMigrated", 1);
-        }
-
-        /// <summary>托盘进程是常驻的：打开管理台时顺手拉起，跟 2.x 的 EnsureTrayRunning 一致。</summary>
-        public static void EnsureTrayRunning()
-        {
-            try
-            {
-                var psi = new ProcessStartInfo(EngineExe, "tray")
-                {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    WorkingDirectory = AppDir
-                };
-                Process.Start(psi);
-            }
-            catch { }
         }
 
         /// <summary>
@@ -562,65 +523,12 @@ namespace FolderMarker.WinUI3.Services
             return result.ToArray();
         }
 
-        /// <summary>守护进程把自己的 PID 写在 watch.pid 里（2.x 沿用），按 PID 判断才不会把管理台本身算进去。</summary>
-        public static string WatcherPidPath => DataFile("watch.pid");
-
-        public static int WatcherPid
-        {
-            get
-            {
-                try
-                {
-                    if (!File.Exists(WatcherPidPath)) return 0;
-                    return int.TryParse(File.ReadAllText(WatcherPidPath).Trim(), out int pid) ? pid : 0;
-                }
-                catch { return 0; }
-            }
-        }
-
-        public static bool IsWatcherRunning()
-        {
-            int pid = WatcherPid;
-            if (pid <= 0) return false;
-            try
-            {
-                using var p = Process.GetProcessById(pid);
-                if (p.HasExited) return false;
-                // 只认本程序的进程，避免 PID 被系统回收后误判
-                return AppIdentity.IsProcessName(p.ProcessName);
-            }
-            catch { return false; }
-        }
-
-        /// <summary>按 PID 停守护；不要按进程名杀，否则会把管理台自己一起杀掉。</summary>
-        public static void StopWatcher()
-        {
-            int pid = WatcherPid;
-            if (pid > 0)
-            {
-                try
-                {
-                    using var p = Process.GetProcessById(pid);
-                    // watch.pid 是持久文件，PID 早被系统回收时杀的是别人的进程
-                    if (!p.HasExited
-                        && AppIdentity.IsProcessName(p.ProcessName))
-                    {
-                        p.Kill();
-                        p.WaitForExit(3000);
-                    }
-                }
-                catch { }
-            }
-            try { if (File.Exists(WatcherPidPath)) File.Delete(WatcherPidPath); } catch { }
-        }
-
-        /// <summary>改了巡检间隔后让新值立刻生效：在跑才重启，没跑就不管。</summary>
-        public static void RestartWatcher()
-        {
-            bool was = IsWatcherRunning();
-            StopWatcher();
-            if (was) RunEngine("watch", false);
-        }
+        // watch.pid 只供外部诊断；停止工作线程绝不能按 PID 结束主进程。
+        public static int WatcherPid => IsWatcherRunning() ? Environment.ProcessId : 0;
+        public static bool IsWatcherRunning() => App.WatchRunning;
+        public static void StartWatcher() => App.StartWatch();
+        public static void StopWatcher() => App.StopWatch();
+        public static void ReloadWatchInterval() => App.ReloadWatchInterval();
 
         // ---------------- 自动规则 ----------------
 
