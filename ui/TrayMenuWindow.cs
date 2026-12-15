@@ -11,6 +11,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Windowing;
 using Windows.Foundation;
 using Windows.Graphics;
 
@@ -29,6 +30,7 @@ namespace FolderMarker.WinUI3
         private (ElementTheme Theme, bool Paused, bool Watching, string Update) _cachedState;
         private Action<int> _completed;
         private int _result;
+        private FlyoutPlacementMode _placement = FlyoutPlacementMode.BottomEdgeAlignedLeft;
         private long _ignoreUntil;
         private Mutex _probeMutex;
 
@@ -144,6 +146,7 @@ namespace FolderMarker.WinUI3
                     x = pt.X; y = pt.Y;
                 }
                 _anchor.AppWindow.MoveAndResize(new RectInt32(x, y, 1, 1));
+                _placement = PreferredPlacementAt(x, y);
                 var state = (Theme: AppTheme.Current, Paused: Engine.Paused, Watching: Engine.IsWatcherRunning(),
                     Update: global::Program.TrayUpdateVersion());
                 // 按内容和顺序比较，不用时间戳猜测清单是否变化；仅保留最近一份控件树。
@@ -180,16 +183,40 @@ namespace FolderMarker.WinUI3
             if (_completed != null) ShowFlyout();
         }
 
+        private static FlyoutPlacementMode PreferredPlacementAt(int x, int y)
+        {
+            try
+            {
+                // Fix the side before the entrance animation starts. Letting WinUI first
+                // try below a bottom-docked tray icon and then flip above can reverse the
+                // animation direction when the same MenuFlyout is opened again.
+                var area = DisplayArea.GetFromPoint(new PointInt32(x, y), DisplayAreaFallback.Nearest);
+                if (area != null)
+                {
+                    var work = area.WorkArea;
+                    long spaceAbove = (long)y - work.Y;
+                    long spaceBelow = (long)work.Y + work.Height - y;
+                    return spaceAbove >= spaceBelow
+                        ? FlyoutPlacementMode.TopEdgeAlignedLeft
+                        : FlyoutPlacementMode.BottomEdgeAlignedLeft;
+                }
+            }
+            catch { }
+
+            return FlyoutPlacementMode.BottomEdgeAlignedLeft;
+        }
+
         private void ShowFlyout()
         {
             try
             {
                 // 右键来自 Explorer；每次重用隐藏锚点都要重新请求前台，保证键盘和点外关闭正常。
                 ManagerInstance.Restore(WinRT.Interop.WindowNative.GetWindowHandle(_anchor));
+                _flyout.Placement = _placement;
                 _root.Focus(FocusState.Programmatic);
                 _flyout.ShowAt(_root, new FlyoutShowOptions
                 {
-                    Position = new Point(0, 0), Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft
+                    Position = new Point(0, 0), Placement = _placement
                 });
             }
             catch (Exception ex) { App.LogCrash("TrayMenu.ShowFlyout", ex); Finish(-1); }

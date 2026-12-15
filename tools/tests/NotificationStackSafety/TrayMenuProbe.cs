@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -66,8 +67,39 @@ namespace FolderMarker.WinUI3
                 await Task.Delay(180);
                 var first = (MenuFlyoutSubItem)CurrentMenu().Items[0];
                 Check(((MenuFlyoutItem)first.Items[0]).Text == "bravo", "same-length folder change replaces cached menu");
+                host.Cancel();
+                await Task.Delay(220);
+
+                var work = Microsoft.UI.Windowing.DisplayArea.Primary.WorkArea;
+                int anchorX = work.X + 120;
+                int bottomY = work.Y + work.Height + 4;
+                int topY = work.Y + 4;
+                host.Open(new List<string>(folders), anchorX, bottomY, results.Add);
+                await Task.Delay(180);
+                var expandedMenu = CurrentMenu();
+                var folderSubmenu = (MenuFlyoutSubItem)expandedMenu.Items[0];
+                var submenuPeer = FrameworkElementAutomationPeer.CreatePeerForElement(folderSubmenu);
+                ((IExpandCollapseProvider)submenuPeer.GetPattern(PatternInterface.ExpandCollapse)).Expand();
+                await Task.Delay(120);
+                host.Cancel();
+                await Task.Delay(220);
+                host.Open(new List<string>(folders), anchorX, bottomY, results.Add);
+                await Task.Delay(180);
+                Check(CurrentMenu().IsOpen && ReferenceEquals(expandedMenu, CurrentMenu()) &&
+                    CurrentMenu().Placement == FlyoutPlacementMode.TopEdgeAlignedLeft,
+                    "reopening after dismissing the expanded submenu retains stable upward placement");
+                host.Cancel();
+                await Task.Delay(220);
+
                 host.ReleaseMenu();
-                Check(CurrentMenu() == null && results.SequenceEqual(new[] { 1, 0, 0 }), "tray removal releases menu without dispatch");
+                Check(CurrentMenu() == null && results.SequenceEqual(new[] { 1, 0, 0, 0, 0 }), "tray removal releases menu without dispatch");
+
+                host.Open(folders, anchorX, topY, results.Add);
+                await Task.Delay(180);
+                Check(CurrentMenu().IsOpen && CurrentMenu().Placement == FlyoutPlacementMode.BottomEdgeAlignedLeft,
+                    "tray near the top of the work area opens downward without placement fallback");
+                host.Cancel();
+                await Task.Delay(220);
                 File.WriteAllLines(Path.Combine(Output, "tray-menu-events.txt"), results.Select(x => "Closed result=" + x));
             }
             finally { host.ReleaseMenu(); }
