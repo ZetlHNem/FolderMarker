@@ -11,6 +11,7 @@ namespace FolderMarker.WinUI3
         private static int _initialValue;
         private static DispatcherQueue _queue;
         private static TrayMenuWindow _menu;
+        private static Window _lifetimeAnchor;
         private static volatile bool _shuttingDown;
         private static bool _startupFailed;
         private static readonly WatchService Watch = new(global::Program.RunResidentWatch, Post, WatchChanged);
@@ -45,8 +46,11 @@ namespace FolderMarker.WinUI3
             _queue = DispatcherQueue.GetForCurrentThread();
             try
             {
-                // 让 WinUI 在管理窗口关闭后仍有一个隐藏的 XAML 窗口。它也负责菜单定位和键盘焦点。
-                _menu = new TrayMenuWindow();
+
+                // 只保留空的 WinUI 顶层窗口维持 Application.Start 消息循环，不预建菜单控件树。
+                _lifetimeAnchor ??= new Window { Content = new Microsoft.UI.Xaml.Controls.Grid() };
+                _ = WinRT.Interop.WindowNative.GetWindowHandle(_lifetimeAnchor);
+
                 global::Program.CreateResidentHost();
                 HandleLaunch(_initialMode, _initialValue, initial: true);
             }
@@ -93,12 +97,13 @@ namespace FolderMarker.WinUI3
 
         internal static void ShowManager(string page = null)
         {
-            _menu.Cancel();
+            _menu?.Cancel();
             if (CurrentMain == null)
             {
                 var main = new MainWindow(page);
                 MainWindowHandle = WinRT.Interop.WindowNative.GetWindowHandle(main);
                 CurrentMain = main;
+                main.Activate();
                 main.Closed += (_, _) =>
                 {
                     CurrentMain = null;
@@ -106,14 +111,32 @@ namespace FolderMarker.WinUI3
                     Post(ExitIfIdle);
                 };
             }
-            else if (page != null) CurrentMain.NavigateTo(page);
-            CurrentMain.Activate();
+            else
+            {
+                // 先恢复隐藏窗口再导航，避免隐藏时刚加载的页面启动轮询或动画。
+                CurrentMain.ShowFromBackground();
+                if (page != null) CurrentMain.NavigateTo(page);
+            }
+            CurrentMain.RefreshBackgroundStatus();
             ManagerInstance.Restore(MainWindowHandle);
+        }
+
+        internal static bool TryHideManager(MainWindow window)
+        {
+            if (!ReferenceEquals(CurrentMain, window) ||
+                !ManagerWindowPolicy.ShouldHideOnClose(global::Program.TrayVisible, Watch.Busy, _shuttingDown))
+                return false;
+
+            window.HideForBackground();
+            ExitIfIdle();
+            return true;
         }
 
         internal static void ShowTrayMenu(int x, int y)
         {
-            if (global::Program.TrayVisible) _menu.Show(x, y);
+            if (!global::Program.TrayVisible) return;
+            _menu ??= new TrayMenuWindow(_lifetimeAnchor);
+            _menu.Show(x, y);
         }
 
         internal static void SetTrayVisible(bool visible)
@@ -121,7 +144,7 @@ namespace FolderMarker.WinUI3
             if (visible) global::Program.ShowTrayIcon();
             else
             {
-                _menu.ReleaseMenu();
+                _menu?.ReleaseMenu();
                 global::Program.HideTrayIcon();
             }
             ExitIfIdle();
@@ -142,7 +165,9 @@ namespace FolderMarker.WinUI3
 
         private static void ExitIfIdle()
         {
-            if (CurrentMain == null && !global::Program.TrayVisible && !Watch.Busy) ShutdownResident();
+            if (ManagerWindowPolicy.ShouldShutdown(
+                CurrentMain?.ManagerVisible ?? false, global::Program.TrayVisible, Watch.Busy, _shuttingDown))
+                ShutdownResident();
         }
 
         internal static async void ShutdownResident()

@@ -2,7 +2,7 @@
 
 # 文件夹标记 · FolderMarker
 
-![version](https://img.shields.io/badge/version-3.1.1-blue)
+![version](https://img.shields.io/badge/version-3.1.2-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 ![.NET](https://img.shields.io/badge/.NET-8.0%20self--contained-512BD4)
 ![ui](https://img.shields.io/badge/UI-WinUI%203-0078D4)
@@ -81,7 +81,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_all.ps1
 1. 编译 WinUI 3 主程序与独立卸载入口 `Uninstall.exe`
 2. 整理运行资源，裁剪多余语言目录
 3. 编译原生 COM DLL（`FolderMarker.Shell.dll`）、打包并签名 `dist\FolderMarkerShell.msix`
-4. 检测到 Inno Setup 7 时，自动打 `dist\FolderMarker-setup-v3.1.1.exe`；没装则跳过安装包，其余照常完成
+4. 检测到 Inno Setup 7 时，自动打 `dist\FolderMarker-setup-v3.1.2.exe`；没装则跳过安装包，其余照常完成
 
 **前置条件**：Windows + .NET 8 SDK（项目自带 `tools\dotnet`）、zig（`tools\zig`）、Windows SDK 构建工具（`tools\sdktools`）。Inno Setup 7 只影响最后的安装包步骤。
 

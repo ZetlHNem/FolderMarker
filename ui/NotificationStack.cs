@@ -41,22 +41,23 @@ namespace FolderMarker.WinUI3
         {
             IsHitTestVisible = false;
             SizeChanged += (s, e) => { if (!_updatingLayout) Reflow(AnimationsEnabled()); };
-            Loaded += (s, e) =>
-            {
-                if (!IsGlobalHost || _serviceRegistration != null) return;
-                var dispatcher = DispatcherQueue;
-                _serviceRegistration = AppNotifications.Attach(action =>
-                {
-                    if (dispatcher.HasThreadAccess) { action(); return true; }
-                    return dispatcher.TryEnqueue(() => action());
-                }, Push, ex => App.LogCrash("AppNotification", ex));
-            };
+            Loaded += (s, e) => Activate();
             Unloaded += (s, e) => Deactivate();
             _expiryTimer.Tick += OnExpiryTick;
         }
 
         internal void SetShadowReceiver(UIElement receiver) => _shadowReceiver = receiver;
 
+        internal void Activate()
+        {
+            if (!IsGlobalHost || _serviceRegistration != null) return;
+            var dispatcher = DispatcherQueue;
+            _serviceRegistration = AppNotifications.Attach(action =>
+            {
+                if (dispatcher.HasThreadAccess) { action(); return true; }
+                return dispatcher.TryEnqueue(() => action());
+            }, Push, ex => App.LogCrash("AppNotification", ex));
+        }
         internal void Deactivate()
         {
             _serviceRegistration?.Dispose();

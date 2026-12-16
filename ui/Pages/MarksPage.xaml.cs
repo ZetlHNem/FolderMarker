@@ -110,6 +110,7 @@ namespace FolderMarker.WinUI3.Pages
 
         private string _lastSignature;
         private bool _readFailed;
+        private bool _managerVisible = true;
         private bool _operationRunning;
         private bool _restoringSelection;
         private Microsoft.UI.Xaml.DispatcherTimer _timer;
@@ -153,10 +154,17 @@ namespace FolderMarker.WinUI3.Pages
                 string sig = MarksSignature();
                 if (_readFailed || sig != _lastSignature) { _lastSignature = sig; LoadMarks(); }
             };
-            this.Loaded += (s, e) => _timer.Start();
+            this.Loaded += (s, e) => { if (_managerVisible) _timer.Start(); };
             this.Unloaded += (s, e) => { try { _timer.Stop(); } catch { } };
         }
 
+        internal void SetManagerVisible(bool visible)
+        {
+            _managerVisible = visible;
+            if (!IsLoaded) return;
+            if (visible) _timer.Start();
+            else _timer.Stop();
+        }
         private static string MarksSignature()
         {
             try

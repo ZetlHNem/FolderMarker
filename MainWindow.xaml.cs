@@ -22,6 +22,8 @@ namespace FolderMarker.WinUI3
     {
         private Windows.UI.ViewManagement.UISettings _systemThemeSettings;
         private NotificationStack _notifications;
+        private bool _managerVisible = true;
+        internal bool ManagerVisible => _managerVisible;
         public MainWindow(string wanted = null)
         {
             this.InitializeComponent();
@@ -145,16 +147,7 @@ namespace FolderMarker.WinUI3
                         _systemThemeSettings.ColorValuesChanged -= OnSystemColorsChanged;
                         _systemThemeSettings = null;
                     }
-                    try
-                    {
-                        var size = this.AppWindow.Size;
-                        if (size.Width >= 600 && size.Height >= 400)
-                        {
-                            Engine.SetSetting("WindowWidth", size.Width);
-                            Engine.SetSetting("WindowHeight", size.Height);
-                        }
-                    }
-                    catch { }
+                    SaveWindowSize();
                 };
             }
             catch { }
@@ -184,14 +177,16 @@ namespace FolderMarker.WinUI3
         private async Task CheckUpdateOnStartup()
         {
             await Task.Delay(1800);
-            if (App.CurrentMain == this && Engine.GetSetting("AutoUpdate", 1) == 1) await CheckUpdateAsync(startup: true);
+            if (App.CurrentMain == this && _managerVisible && Engine.GetSetting("AutoUpdate", 1) == 1)
+                await CheckUpdateAsync(startup: true);
         }
 
         internal async Task CheckUpdateAsync(bool startup = false)
         {
+            if (!_managerVisible) return;
             async Task<bool> Confirm(string latest)
             {
-                if (App.CurrentMain != this || RootGrid.XamlRoot == null) return false;
+                if (App.CurrentMain != this || !_managerVisible || RootGrid.XamlRoot == null) return false;
                 var dlg = new ContentDialog
                 {
                     XamlRoot = RootGrid.XamlRoot,
@@ -208,7 +203,7 @@ namespace FolderMarker.WinUI3
                 () => global::Program.CheckForUpdate(writeLog: true),
                 () => Engine.RunEngine("update install", true),
                 () => Engine.ReadLogTail("update.log", 12), Confirm);
-            if (App.CurrentMain != this && result != UpdateResult.Started) return;
+            if ((App.CurrentMain != this || !_managerVisible) && result != UpdateResult.Started) return;
             string title, message;
             switch (result)
             {
@@ -301,6 +296,7 @@ namespace FolderMarker.WinUI3
         }
 
         private const int GWLP_WNDPROC = -4;
+        private const int WM_CLOSE = 0x0010;
         private const int WM_GETMINMAXINFO = 0x0024;
         private const int WM_NCLBUTTONDBLCLK = 0x00A3;   // 双击非客户区（标题栏）→ 默认最大化
 
@@ -354,8 +350,9 @@ namespace FolderMarker.WinUI3
 
         /// <summary>
         /// 给主窗口装上窗口过程钩子：
-        /// 1) WM_GETMINMAXINFO —— 拖拽最小尺寸 600×400（逻辑像素，自动按 DPI 换算）；
-        /// 2) 吞掉「双击汉堡按钮」的 WM_NCLBUTTONDBLCLK —— 标题栏是 SetTitleBar 注册的
+        /// 1) WM_CLOSE —— 有后台角色时隐藏管理台而不是销毁，之后复用同一窗口；
+        /// 2) WM_GETMINMAXINFO —— 拖拽最小尺寸 600×400（逻辑像素，自动按 DPI 换算）；
+        /// 3) 吞掉「双击汉堡按钮」的 WM_NCLBUTTONDBLCLK —— 标题栏是 SetTitleBar 注册的
         ///    caption 区，双击会被系统当标题栏双击去最大化；但汉堡按钮是交互控件，
         ///    双击它不该动窗口。标题栏其余区域保留双击最大化的系统行为。
         /// </summary>
@@ -366,6 +363,10 @@ namespace FolderMarker.WinUI3
 
             _minSizeWndProc = (hWnd, msg, wParam, lParam) =>
             {
+                // 托盘/守护模式下关闭管理台只隐藏窗口，保留这棵 XAML 树供下次复用，
+                // 避免反复创建/销毁 WinUI 窗口时原生资源与 GDI 句柄持续累积。
+                if (msg == WM_CLOSE && App.TryHideManager(this)) return IntPtr.Zero;
+
                 if (msg == WM_NCLBUTTONDBLCLK)
                 {
                     try
@@ -708,8 +709,47 @@ namespace FolderMarker.WinUI3
             args.Handled = true;
         }
 
+        internal void HideForBackground()
+        {
+            if (!_managerVisible) return;
+            SaveWindowSize();
+            _managerVisible = false;
+            (ContentFrame.Content as MarksPage)?.SetManagerVisible(false);
+            _notifications?.Deactivate();
+            _backdrop?.Suspend();
+            try { AppWindow.Hide(); } catch { }
+        }
+
+        internal void ShowFromBackground()
+        {
+            if (!_managerVisible)
+            {
+                _managerVisible = true;
+                try { AppWindow.Show(); } catch { }
+                _backdrop?.Resume();
+                _notifications?.Activate();
+                (ContentFrame.Content as MarksPage)?.SetManagerVisible(true);
+            }
+            RefreshBackgroundStatus();
+        }
+
+        private void SaveWindowSize()
+        {
+            try
+            {
+                var size = AppWindow.Size;
+                if (size.Width >= 600 && size.Height >= 400)
+                {
+                    Engine.SetSetting("WindowWidth", size.Width);
+                    Engine.SetSetting("WindowHeight", size.Height);
+                }
+            }
+            catch { }
+        }
+
         internal void RefreshBackgroundStatus()
         {
+            if (!_managerVisible) return;
             if (ContentFrame.Content is DaemonPage daemon) daemon.Refresh();
             if (ContentFrame.Content is GeneralPage general) general.RefreshBackgroundStatus();
         }

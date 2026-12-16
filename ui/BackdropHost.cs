@@ -21,6 +21,7 @@ namespace FolderMarker.WinUI3
         /// <summary>0 云母 / 1 云母 Alt / 2 轻薄亚克力 / 3 标准亚克力 / 4 纯色（不挂控制器）</summary>
         private int _material;
         private ElementTheme _theme = ElementTheme.Default;
+        private bool _suspended;
 
         private ICompositionSupportsSystemBackdrop _target;
         private SystemBackdropConfiguration _config;
@@ -81,6 +82,20 @@ namespace FolderMarker.WinUI3
             try { if (_config != null) { _config.Theme = BackdropTheme; } } catch { }
         }
 
+        /// <summary>隐藏管理窗口时释放合成材质控制器，显示时按当前材质恢复。</summary>
+        public void Suspend()
+        {
+            if (_suspended) return;
+            _suspended = true;
+            DropControllers();
+        }
+
+        public void Resume()
+        {
+            if (!_suspended) return;
+            _suspended = false;
+            Rebuild();
+        }
         /// <summary>窗口激活状态：系统会让非活动窗口的材质变淡。</summary>
         public void SetInputActive(bool active)
         {
@@ -89,7 +104,7 @@ namespace FolderMarker.WinUI3
 
         private void Rebuild()
         {
-            if (_target == null) return;
+            if (_target == null || _suspended) return;
 
             // 关键顺序：先挂新控制器、再摘旧的。
             // 反过来的话，即便两个调用在同一帧，合成器也可能在"已摘未挂"之间提交一帧，

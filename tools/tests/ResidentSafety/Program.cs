@@ -80,6 +80,15 @@ internal static class Program
         shortRun.Start();
         Dispatch();
         Check(!shortRun.Busy && !shortRun.Running, "worker early return leaves no phantom role");
+        Check(ManagerWindowPolicy.ShouldHideOnClose(true, false, false), "tray keeps manager resident when closed");
+        Check(ManagerWindowPolicy.ShouldHideOnClose(false, true, false), "watch role keeps manager resident when closed");
+        Check(!ManagerWindowPolicy.ShouldHideOnClose(false, false, false), "close without background role destroys manager");
+        Check(!ManagerWindowPolicy.ShouldHideOnClose(true, true, true), "application shutdown always permits close");
+        Check(!ManagerWindowPolicy.ShouldShutdown(true, false, false, false), "visible manager prevents idle shutdown");
+        Check(!ManagerWindowPolicy.ShouldShutdown(false, true, false, false), "tray prevents idle shutdown while manager hidden");
+        Check(!ManagerWindowPolicy.ShouldShutdown(false, false, true, false), "watch prevents idle shutdown while manager hidden");
+        Check(ManagerWindowPolicy.ShouldShutdown(false, false, false, false), "hidden manager exits when background roles stop");
+        Check(!ManagerWindowPolicy.ShouldShutdown(false, false, false, true), "shutdown state is idempotent");
         foreach (string page in new[] { "general", "marks", "daemon", "roots", "log", "appearance", "settings", "about" })
             Check(ManagerInstance.PageName(ManagerInstance.PageId(page.ToUpperInvariant())) == page, "page " + page);
         Check(ManagerInstance.PageName(ManagerInstance.PageId("other")) == null &&

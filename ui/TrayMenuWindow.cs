@@ -22,7 +22,7 @@ namespace FolderMarker.WinUI3
     {
         // 鼠标触发的 NarrowPadding 会把行高压到 32 DIP。保持原菜单的 40 DIP，仍允许大字号撑高。
         private const double MenuItemMinHeight = 40;
-        private readonly Window _anchor = new Window();
+        private readonly Window _anchor;
         private readonly Button _root;
         private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(60) };
         private MenuFlyout _flyout;
@@ -82,8 +82,9 @@ namespace FolderMarker.WinUI3
             catch { }
         }
 
-        internal TrayMenuWindow()
+        internal TrayMenuWindow(Window anchor = null)
         {
+            _anchor = anchor ?? new Window();
             WindowIcon.Apply(_anchor);
             _root = new Button
             {
