@@ -10,6 +10,7 @@
     xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
     IgnorableNamespaces="uap uap10 desktop4 desktop5 com rescap">
 
+  <!-- 1.0.0.44：更新随包提供的 FolderMarker.exe 至 3.2.1。 -->
   <!-- 1.0.0.43：修复 Win11 24H2/26H2 上新版右键菜单不出现。
          根因是证书只导入 CurrentUser\Root，AppX 部署服务（SYSTEM 上下文）不查用户存储，
          AllowUnsigned 不可用时回退签名注册会撞 0x800B0109。
@@ -62,7 +63,7 @@
        版本必须递增，RegisterMenu.ps1 靠版本号判断要不要重新注册。 -->
   <Identity Name="FolderMarkerShell"
             Publisher="CN=FolderMarker"
-            Version="1.0.0.43"
+            Version="1.0.0.44"
             ProcessorArchitecture="x64" />
 
   <Properties>

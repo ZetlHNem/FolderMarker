@@ -2,7 +2,7 @@
 
 # 文件夹标记 · FolderMarker
 
-![version](https://img.shields.io/badge/version-3.2.0-blue)
+![version](https://img.shields.io/badge/version-3.2.1-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 ![.NET](https://img.shields.io/badge/.NET-8.0%20self--contained-512BD4)
 ![ui](https://img.shields.io/badge/UI-WinUI%203-0078D4)
@@ -17,7 +17,15 @@
 
 <img src="docs/banner.png" alt="文件夹标记界面展示" width="100%">
 
-## v3.2.0 新增三款文件夹样式
+## v3.2.1 共享盘同步与图标修复
+
+**颜色同步，样式各自选择。** 比如把共享盘的「项目资料」标成红色，你可以用 Win10 竖版，同事可以用 Win11 横版或 macOS 风格。各台电脑更新到 v3.2.1 并配置共享盘同步后，切换样式只更新本机图标，避免反复改写共享标记。
+
+- **自定义图片图标保持原样。** 同步后，各台电脑显示同一张图标，无需分别导入原图。
+- 图标被占用时保留旧图，解除占用后巡检会重试。缓存损坏时会尝试重建，刷新失败时会提示。
+- 反复重建自定义颜色的空文件夹不再累加修改时间。关闭「内容变化自动跟随」后，重启也会保留这个选择，仍可手动重建。
+
+## 三款文件夹样式
 
 在 **管理台 → 外观 → 文件夹样式** 选择喜欢的外形。已有颜色标记会随之刷新，自己导入的图片图标保持原样。
 
@@ -26,7 +34,7 @@
 | <img src="docs/folder-win10.png" width="96" alt="Win10 竖版文件夹"> | <img src="docs/folder-win11.png" width="96" alt="Win11 横版文件夹"> | <img src="docs/folder-macos.png" width="96" alt="macOS 风格圆角文件夹"> |
 | 大图标叠放最多两份文件预览和一个子文件夹 | 保留 Windows 的照片、视频预览 | 空文件夹合拢，有内容时露出一条白色纸边 |
 
-支持快速连续切换。切回 Win11 时，资源管理器的小图标、列表与详细信息视图也会更新。使用共享盘时，建议各台电脑暂时选择相同的样式。
+支持快速连续切换。切回 Win11 时，资源管理器的小图标、列表与详细信息视图也会更新。
 
 ## 亮点
 
@@ -55,7 +63,7 @@
 
 右键 →「文件夹标记 → 管理…」打开管理台：**常规、标记清单、守护进程、共享盘同步、日志、外观、设置、关于**。清单支持搜索、筛选、批量改色、单行预览、拖入即标；行预览与批量勾选是两套独立状态。
 
-部分操作会调整文件夹的修改时间以刷新资源管理器缩略图。此版本中，反复重建使用自定义颜色的空文件夹可能累积时间偏移。
+部分操作会调整文件夹的修改时间以刷新资源管理器缩略图。
 
 ## 命令行
 
@@ -68,7 +76,7 @@
 | `clear none "<文件夹>"` | 清除标记，还原属性/时间戳/原有图标 |
 | `undo` | 恢复上次颜色 |
 | `pick none "<文件夹>"` | 打开取色器 |
-| `refresh none` / `refresh none force` | 巡检一次 / 强制全部重画 |
+| `refresh none` / `refresh none force` | 巡检一次 / 强制全部重画。有项目刷新失败或无法访问时返回退出码 `6` |
 | `import "<共享盘根>"` | 导入别的电脑标好的文件夹并生成本机缓存 |
 | `watch` | 在常驻应用内启动守护线程（内容变化检测、缓存维护） |
 | `tray` | 常驻托盘（快速入口、暂停/恢复巡检、退出） |
@@ -92,7 +100,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_all.ps1
 1. 编译 WinUI 3 主程序与独立卸载入口 `Uninstall.exe`
 2. 整理运行资源，裁剪多余语言目录
 3. 编译原生 COM DLL（`FolderMarker.Shell.dll`）、打包并签名 `dist\FolderMarkerShell.msix`
-4. 检测到 Inno Setup 7 时，自动打 `dist\FolderMarker-setup-v3.2.0.exe`；没装则跳过安装包，其余照常完成
+4. 检测到 Inno Setup 7 时，自动打 `dist\FolderMarker-setup-v3.2.1.exe`；没装则跳过安装包，其余照常完成
 
 **前置条件**：Windows + .NET 8 SDK（项目自带 `tools\dotnet`）、zig（`tools\zig`）、Windows SDK 构建工具（`tools\sdktools`）。Inno Setup 7 只影响最后的安装包步骤。
 
@@ -129,12 +137,12 @@ FolderMarker/
 ## 实现要点
 
 - **为什么不用自己写 desktop.ini**：实测直接写 ini 加各种通知 API 都不变色——资源管理器按文件夹缓存外观，连 F5 都不重读。只有 `SHGetSetFolderCustomSettings(FCSM_ICONFILE, FCS_FORCEWRITE)` 能强制刷新，这是唯一让已打开窗口立刻重绘的入口。
-- **图标不写进被标记的文件夹**：`desktop.ini` 指向 `%LOCALAPPDATA%\FolderMarker\cache\<hash>-<颜色>.ico`，每台电脑各自生成本机缓存，可跨电脑/网络共享盘同步。自定义图标另按完整 ICO 内容哈希存进 `imported-icons\` 图标库。
-- **Win11 内容预览只染外壳**：从 `imageres.dll` 取壳做参照，逐像素分类壳与内容，只把壳的色相换成目标色；内容、卡片、位置全部来自 Windows 原图。抓不到原版缩略图时退回纯色 ico。
+- **共享盘图标** 使用 `desktop.ini` 引用本机缓存，每台电脑根据颜色和本机样式生成图标。自定义图片标记会把 ICO 数据嵌入 `desktop.ini`，其他电脑校验后恢复到本地图标库和缓存，无需在共享目录另放 `.ico` 文件。
+- **Win11 内容预览只染外壳**：从 `imageres.dll` 取壳做参照，逐像素分类壳与内容，只把壳的色相换成目标色；在共享盘或只读标记上刷新时，程序可以从媒体文件提取缩略图并在本机合成预览。
 - **不留痕迹**：标记前记下时间戳和属性写进 `[FolderMarkerState]`，清除时整份还原；用户原有的 `InfoTip` / `IconArea_Image` 保留。
 - **Win11 主菜单**：主菜单只加载带包身份的 `IExplorerCommand`，纯注册表写法一律被收进「显示更多选项」。所以用原生 COM + sparse MSIX 包，证书必须装进**本机**根存储。经典菜单由当前用户注册表提供，两者调用同一套业务入口。
 - **图标样式**：托盘样式运行时热切换；快捷菜单样式切换时更新全部注册表图标路径，原生扩展每次弹菜单读取样式设置，颜色圆点始终保持彩色。
-- **守护进程**：登录自启，开机强制全量重画一次，之后按设置间隔巡检；`FileSystemWatcher` 让本地盘内容变化快速更新（轮询兜底网络盘）。共享盘根按 `roots.txt` 定期扫描。
+- **守护进程**：登录自启，按设置间隔巡检。关闭自动跟随后，启动时仍会检查并修补缺失或损坏的图标。`FileSystemWatcher` 让本地盘内容变化快速更新（轮询兜底网络盘）。共享盘根按 `roots.txt` 定期扫描。
 
 ## 已知限制
 
