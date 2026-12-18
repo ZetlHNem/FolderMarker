@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.IO.MemoryMappedFiles;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -10,10 +13,53 @@ internal static partial class Program
 {
     private static string TestRoot;
     private static int ExtractCalls;
-    private static string Io(string p) => p;
+    private static string Io(string p) => p == "folder" ? Path.Combine(TestRoot, "folder") : p;
+    private static string Plain(string p) => p;
+    private static readonly ConcurrentDictionary<string, object> CacheLocks = new(StringComparer.OrdinalIgnoreCase);
+    private sealed class TestPathLock : IDisposable
+    {
+        private readonly object _gate;
+        public TestPathLock(object gate) { _gate = gate; System.Threading.Monitor.Enter(_gate); }
+        public void Dispose() { System.Threading.Monitor.Exit(_gate); }
+    }
+    private static IDisposable PathLock(string path) =>
+        new TestPathLock(CacheLocks.GetOrAdd(Path.GetFullPath(path), _ => new object()));
     private static string CacheIconDir() => TestRoot;
     private static void TryLog(Exception e) => throw new Exception("Unexpected render failure", e);
     private static void DebugLog(string text) { }
+    // Ico.cs also contains the color parser; the write test only needs its encoder.
+    private static readonly string[] ValidColors = Array.Empty<string>();
+    private static readonly double[] TargetHue = Array.Empty<double>(), TargetSat = Array.Empty<double>();
+    private static void RgbToEffectiveHueSat(int rgb, out double hue, out double sat) => throw new NotSupportedException();
+
+    private static void MappedIconTest()
+    {
+        string path = Path.Combine(TestRoot, "mapped.ico");
+        using Bitmap tiny = TestBitmap(16);
+        using Bitmap big = TestBitmap(256);
+        var frames = new List<Bitmap> { tiny, big };
+        Require(WriteIco(path, frames), "initial ICO write failed");
+        byte[] old = File.ReadAllBytes(path);
+        using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var mapped = MemoryMappedFile.CreateFromFile(stream, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, true);
+        using var view = mapped.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
+        using (var g = Graphics.FromImage(big)) g.Clear(Color.Blue);
+        Require(WriteIco(path, frames), "could not replace memory-mapped ICO");
+        byte[] original = new byte[old.Length];
+        view.ReadArray(0, original, 0, original.Length);
+        Require(original.SequenceEqual(old), "replacement modified the existing mapping");
+        byte[] updated = File.ReadAllBytes(path);
+        Require(BitConverter.ToUInt16(updated, 4) == 2, "lost a resolution");
+        for (int i = 0; i < frames.Count; i++)
+        {
+            int entry = 6 + i * 16;
+            using var png = new MemoryStream(updated, BitConverter.ToInt32(updated, entry + 12), BitConverter.ToInt32(updated, entry + 8));
+            using var decoded = new Bitmap(png);
+            Require(decoded.Size == frames[i].Size && decoded.GetPixel(0, 0).ToArgb() == frames[i].GetPixel(0, 0).ToArgb(), "wrong frame after replacement");
+        }
+        Require(!Directory.EnumerateFiles(TestRoot, "mapped.ico.*.tmp").Any(), "temporary ICO left behind");
+        Console.WriteLine("PASS mapped ICO keeps its previous image while new readers get all updated frames");
+    }
     // Actual cache/clone/reset implementation, deterministic icon source. No Shell API.
     private static Bitmap ExtractIconBitmap(string path, int index, int size)
     {
@@ -31,7 +77,7 @@ internal static partial class Program
     private static bool CaptureFails;
     private static bool CaptureInvalid;
     private static Color CaptureColor = Color.Blue;
-    private static string CurrentSignature = "v2\t1\tcover.png\t100\t1";
+    private static string CurrentSignature = "native-v1\tE3B0C44298FC1C149AFBF4C8996FB92427AE41E4649B934CA495991B7852B855";
     private static string NativeCachePath(string folder) => Path.Combine(TestRoot, "native", "preview.png");
     private static string ComputeSignature(string folder, string cached) => CurrentSignature;
     private static string ReadCacheSig(string path)
@@ -116,6 +162,7 @@ internal static partial class Program
     {
         TestRoot = Path.Combine(Path.GetTempPath(), "FM-RenderSafety-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(TestRoot, "native"));
+        Directory.CreateDirectory(Path.Combine(TestRoot, "folder"));
         try
         {
             using (Bitmap first = LoadShell())
@@ -151,7 +198,8 @@ internal static partial class Program
             Require(errors.IsEmpty, errors.TryPeek(out Exception error) ? error.ToString() : "render error");
             Console.WriteLine("PASS 320 concurrent loads/renders with cache resets");
             NativePreviewTests();
-            Console.WriteLine("RESULT: 8 passed / 0 failed");
+            MappedIconTest();
+            Console.WriteLine("RESULT: 9 passed / 0 failed");
             return 0;
         }
         catch (Exception e) { Console.WriteLine("FAIL " + e); return 1; }

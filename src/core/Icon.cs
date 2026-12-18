@@ -6,6 +6,8 @@ using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using FolderMarker.Core;
+using FolderMarker.WinUI3.Services;
 
 // 图标合成：纯色 ico 生成、三明治（壳+内容预览）合成、原生图抓取与校验。
 // 从 FolderMarker.cs 拆出来。这块和 ini 读写耦合很紧（要读颜色/签名），
@@ -13,44 +15,125 @@ using System.Text;
 
 internal static partial class Program
 {
-    /// <summary>
-    /// 自定义颜色没有预生成的内置 ico：把系统纯壳染成目标色现做一颗。
-    /// 落在 cache 里、名字带路径哈希（&lt;hash&gt;-c&lt;hex&gt;.ico），纯色和内容
-    /// 三明治共用同一个名字 —— 内容增删时签名机制自然在纯色/三明治之间切换。
-    /// </summary>
+    private static bool BuildFolderStyleIcon(int style, string color, string outPath, bool hasContents = false)
+    {
+        double hue, sat;
+        if (!ResolveColor(color, out _, out hue, out sat)) return false;
+        List<Bitmap> frames = new List<Bitmap>();
+        try
+        {
+            foreach (int size in IconSizes)
+            {
+                Bitmap frame = style == FolderIconStylePolicy.MacOS
+                    ? FolderStyleRenderer.RenderMacFolder(size, hasContents)
+                    : FolderStyleRenderer.RenderClosed(style, size);
+                frames.Add(frame);
+                TintBitmapHsv(frame, hue / 360.0, sat, keepPaper: hasContents && style == FolderIconStylePolicy.MacOS);
+            }
+            Directory.CreateDirectory(Io(Path.GetDirectoryName(outPath)));
+            return WriteIco(outPath, frames);
+        }
+        catch (Exception ex) { TryLog(ex); return false; }
+        finally { foreach (Bitmap frame in frames) { try { frame.Dispose(); } catch { } } }
+    }
+
+    private static Bitmap BuildStyledThumbnail(string folder, int style, double hue, double sat)
+    {
+        var previews = new List<Bitmap>();
+        var isFolder = new List<bool>();
+        try
+        {
+            foreach (string path in FindFolderPreviewEntries(folder))
+            {
+                bool nestedFolder = Directory.Exists(Io(path));
+                Bitmap preview = nestedFolder
+                    ? FolderStyleRenderer.RenderClosed(style, 128)
+                    : GrabShellThumbnail(path, 256);
+                if (preview == null) continue;
+                previews.Add(preview);
+                isFolder.Add(nestedFolder);
+            }
+
+            if (previews.Count == 0) return null;
+            Bitmap result = FolderMarker.Core.FolderStyleRenderer.NewCanvas(256);
+            try
+            {
+                using (Bitmap back = FolderMarker.Core.FolderStyleRenderer.RenderBack(style))
+                using (Bitmap front = FolderMarker.Core.FolderStyleRenderer.RenderFront(style, closed: false))
+                using (Graphics g = Graphics.FromImage(result))
+                {
+                    TintBitmapHsv(back, hue, sat);
+                    TintBitmapHsv(front, hue, sat);
+                    FolderMarker.Core.FolderStyleRenderer.Configure(g);
+                    g.DrawImage(back, new Rectangle(0, 0, 256, 256));
+                    FolderMarker.Core.FolderStyleRenderer.DrawContent(g, previews, isFolder, style);
+                    g.DrawImage(front, new Rectangle(0, 0, 256, 256));
+                }
+                return result;
+            }
+            catch { result.Dispose(); throw; }
+        }
+        catch (Exception ex) { TryLog(ex); return null; }
+        finally { foreach (Bitmap preview in previews) { try { preview.Dispose(); } catch { } } }
+    }
+
+    internal static string GetFolderIconStylePreviewPath(int style)
+    {
+        style = FolderMarker.WinUI3.Services.FolderIconStylePolicy.Validate(style);
+        string previewName = style == FolderIconStylePolicy.Win11 ? "folder-style-preview-v2-win11"
+            : "folder-style-preview-" + FolderIconStylePolicy.AssetDirectoryName(style);
+        string path = Path.Combine(CacheIconDir(), previewName + ".png");
+        try
+        {
+            if (File.Exists(Io(path))) return path;
+            using (Bitmap preview = style == FolderMarker.WinUI3.Services.FolderIconStylePolicy.Default
+                ? ExtractIconBitmap(Path.Combine(BundledIconDir(), "yellow.ico"), 0, 256) ?? LoadClosedShell()
+                : FolderMarker.Core.FolderStyleRenderer.RenderClosed(style, 128))
+            {
+                if (preview == null) return string.Empty;
+                Directory.CreateDirectory(Io(Path.GetDirectoryName(path)));
+                preview.Save(Io(path), ImageFormat.Png);
+                return path;
+            }
+        }
+        catch (Exception ex) { TryLog(ex); return string.Empty; }
+    }
     private static void BuildPlainCustomIco(string outPath, double hue, double sat)
     {
-        using Bitmap shell = LoadShell();
-        if (shell == null) { throw new InvalidOperationException("无法加载系统纯壳"); }
+        int style = FolderIconStyle;
+        using Bitmap shell = style == FolderMarker.WinUI3.Services.FolderIconStylePolicy.Default ? LoadShell() : null;
+        if (style == FolderMarker.WinUI3.Services.FolderIconStylePolicy.Default && shell == null)
+            throw new InvalidOperationException("无法加载系统纯壳");
 
         List<Bitmap> frames = new List<Bitmap>();
         try
         {
             foreach (int size in IconSizes)
             {
-                Bitmap f = new Bitmap(size, size, PixelFormat.Format32bppArgb);
-                using (Graphics g = Graphics.FromImage(f))
+                Bitmap frame;
+                if (style == FolderMarker.WinUI3.Services.FolderIconStylePolicy.Default)
                 {
-                    g.CompositingMode = CompositingMode.SourceCopy;
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                    g.DrawImage(shell, new Rectangle(0, 0, size, size));
+                    frame = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+                    using (Graphics g = Graphics.FromImage(frame))
+                    {
+                        g.CompositingMode = CompositingMode.SourceCopy;
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.DrawImage(shell, new Rectangle(0, 0, size, size));
+                    }
                 }
-                TintBitmapHsv(f, hue / 360.0, sat);
-                frames.Add(f);
+                else
+                {
+                    frame = FolderMarker.Core.FolderStyleRenderer.RenderClosed(style, size);
+                }
+                TintBitmapHsv(frame, hue / 360.0, sat);
+                frames.Add(frame);
             }
 
             Directory.CreateDirectory(Io(Path.GetDirectoryName(outPath)));
-            if (!WriteIco(outPath, frames))
-            {
-                throw new InvalidOperationException("写 ico 失败");
-            }
+            if (!WriteIco(outPath, frames)) throw new InvalidOperationException("写 ico 失败");
         }
-        finally
-        {
-            foreach (Bitmap b in frames) { try { b.Dispose(); } catch { } }
-        }
+        finally { foreach (Bitmap frame in frames) { try { frame.Dispose(); } catch { } } }
     }
-
     // ================= 取色器配色服务（ColorPickerWindow 用） =================
 
     /// <summary>
@@ -62,22 +145,23 @@ internal static partial class Program
     {
         try
         {
-            using Bitmap shell = LoadShell();
-            if (shell == null) { return null; }
+            int style = FolderIconStyle;
+            using Bitmap shell = style == FolderMarker.WinUI3.Services.FolderIconStylePolicy.Default
+                ? LoadShell() : FolderMarker.Core.FolderStyleRenderer.RenderClosed(style, size);
+            if (shell == null) return null;
 
-            Bitmap f = new Bitmap(size, size, PixelFormat.Format32bppArgb);
-            using (Graphics g = Graphics.FromImage(f))
+            Bitmap result = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+            using (Graphics g = Graphics.FromImage(result))
             {
                 g.CompositingMode = CompositingMode.SourceCopy;
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 g.DrawImage(shell, new Rectangle(0, 0, size, size));
             }
-            TintBitmapHsv(f, hue / 360.0, sat);
-            return f;
+            TintBitmapHsv(result, hue / 360.0, sat);
+            return result;
         }
         catch { return null; }
     }
-
     /// <summary>
     /// RGB → 实际生效的 (hue, sat)。规则和 ResolveColor 对 c&lt;RRGGBB&gt; 的解析完全一样：
     /// 饱和度极低的颜色按纯灰处理（sat=0，hue 忽略）。取色器预览必须用这份结果，
@@ -507,12 +591,54 @@ internal static partial class Program
         return (byte)(sum / cnt);
     }
 
+    private static string BuildWin10ThumbnailIcon(string folder, double hueN, double sat, string outPath)
+    {
+        const int style = FolderIconStylePolicy.Win10;
+        List<Bitmap> frames = new List<Bitmap>();
+        try
+        {
+            using (Bitmap opened = BuildStyledThumbnail(folder, style, hueN, sat))
+            {
+                if (opened == null) return null;
+                foreach (int size in IconSizes)
+                {
+                    Bitmap frame;
+                    if (size <= 32)
+                    {
+                        frame = FolderMarker.Core.FolderStyleRenderer.RenderClosed(style, size);
+                        TintBitmapHsv(frame, hueN, sat);
+                    }
+                    else
+                    {
+                        frame = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+                        using (Graphics g = Graphics.FromImage(frame))
+                        {
+                            g.CompositingMode = CompositingMode.SourceCopy;
+                            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                            g.DrawImage(opened, new Rectangle(0, 0, size, size));
+                        }
+                    }
+                    frames.Add(frame);
+                }
+                Directory.CreateDirectory(Io(Path.GetDirectoryName(outPath)));
+                return WriteIco(outPath, frames) ? outPath : null;
+            }
+        }
+        catch (Exception ex) { TryLog(ex); return null; }
+        finally { foreach (Bitmap frame in frames) { try { frame.Dispose(); } catch { } } }
+    }
     private static string TryBuildThumbnailIcon(string folder, string color, string outPath)
     {
         int ci;
         double hue, sat;
         if (!ResolveColor(color, out ci, out hue, out sat)) { return null; }
         double hueN = hue / 360.0;
+        int style = FolderIconStyle;
+        if (style == FolderIconStylePolicy.MacOS)
+            return BuildFolderStyleIcon(style, color, outPath, hasContents: true) ? outPath : null;
+        if (style == FolderIconStylePolicy.Win10)
+            return BuildWin10ThumbnailIcon(folder, hueN, sat, outPath);
 
         Bitmap shell = null;
         Bitmap native = null;
@@ -561,7 +687,6 @@ internal static partial class Program
                 // 且与内容帧走同一染色公式，大小帧颜色完全一致
                 using (Bitmap tintedShell = (Bitmap)shell.Clone())
                 {
-                    if (colored == null) { return null; }
                     TintBitmapHsv(tintedShell, hueN, sat);
 
                     List<Bitmap> frames = new List<Bitmap>();
@@ -579,9 +704,9 @@ internal static partial class Program
                                 // 自定义色拿 imageres 3 号闭合壳现染。
                                 if (ci >= 0)
                                 {
-                                    // 纯色 ico 的真正家在数据目录（desktop.ini 指向那儿），
-                                    // 程序目录那份只当备份；两个位置都找一遍。
-                                    string plainIco = Path.Combine(PlainIconsDir(), color + ".ico");
+                                    // 只读安装包的 Win11 原图。活动目录在切换中会被其他样式
+                                    // 替换，不能拿它来合成 16/20/24/32px 的列表帧。
+                                    string plainIco = Path.Combine(BundledIconDir(), color + ".ico");
                                     if (File.Exists(Io(plainIco)))
                                     {
                                         f = ExtractIconBitmap(plainIco, 0, size);

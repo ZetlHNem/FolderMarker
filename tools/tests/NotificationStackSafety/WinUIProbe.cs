@@ -162,6 +162,32 @@ namespace FolderMarker.WinUI3
                 await Task.Delay(400);
                 Check(Find<NotificationStack>(page) == stack && stack.Children.Count == 0, "persistent host loads with an empty stack");
                 Check(Find<NotificationStack>(frame.Content as DependencyObject) == null, "appearance page no longer owns a notification stack");
+                var appearance = (Pages.AppearancePage)frame.Content;
+                var drawer = (Border)appearance.FindName("FolderStyleDrawer");
+                var details = (StackPanel)appearance.FindName("FolderStyleDetails");
+                var toggle = typeof(Pages.AppearancePage).GetMethod("ToggleFolderStyleCard", BindingFlags.Instance | BindingFlags.NonPublic);
+                Check(details.Visibility == Visibility.Collapsed, "folder style drawer starts collapsed");
+                toggle.Invoke(appearance, new object[] { null, null });
+                await Task.Delay(400);
+                Check(details.Visibility == Visibility.Visible && details.ActualHeight > 100, "folder style drawer expands");
+                string[] choices = { "Win10", "Win11", "Mac" };
+                for (int i = 0; i < choices.Length; i++)
+                {
+                    string prefix = "FolderStyle" + choices[i];
+                    var radio = (RadioButton)appearance.FindName(prefix + "Radio");
+                    var preview = (Image)appearance.FindName(prefix + "Preview");
+                    var card = (Border)appearance.FindName(prefix + "Card");
+                    Check(preview.Source is BitmapImage img && img.PixelWidth > 0 && card.ActualWidth > 65,
+                        choices[i] + " preview decodes inside a visible card");
+                    Check(radio.IsChecked == (Engine.FolderIconStyle == i) && (card.BorderThickness.Left == 2) == (Engine.FolderIconStyle == i),
+                        choices[i] + " selection matches the saved style");
+                }
+                Check(((TextBlock)appearance.FindName("FolderStyleSub")).Text == FolderIconStylePolicy.Titles[Engine.FolderIconStyle],
+                    "folder drawer header displays the current style");
+                await Capture(drawer, "folder-styles.png", crop: false);
+                toggle.Invoke(appearance, new object[] { null, null });
+                await Task.Delay(350);
+                Check(details.Visibility == Visibility.Collapsed, "folder style drawer closes");
                 typeof(Pages.AppearancePage).GetMethod("Flash", BindingFlags.Instance | BindingFlags.NonPublic)
                     .Invoke(frame.Content, new object[] { "托盘图标已设为彩色" });
                 var first = stack.Children.OfType<InfoBar>().Single();

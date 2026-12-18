@@ -43,15 +43,20 @@ TrayMenuClick 在 build 下建立独立空目录，MissingResultDirectory 会在
 ```powershell
 & .\tools\dotnet\dotnet.exe run --project .\tools\tests\IniSafety\IniSafety.csproj --configuration Release -p:NuGetAudit=false --no-launch-profile
 & .\tools\dotnet\dotnet.exe run --project .\tools\tests\RenderSafety\RenderSafety.csproj --configuration Release -p:NuGetAudit=false --no-launch-profile
+& .\tools\dotnet\dotnet.exe run --project .\tools\tests\FolderIconStyleSafety --configuration Release --no-launch-profile
 & .\tools\dotnet\dotnet.exe run --project .\tools\tests\LogSafety\LogSafety.csproj --configuration Release -p:NuGetAudit=false --no-launch-profile
 & .\tools\dotnet\dotnet.exe run --project .\tools\tests\IconStyleSafety\IconStyleSafety.csproj --configuration Release --no-launch-profile
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\tests\RegisterMenuSafety.ps1
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\build.ps1
 ```
 
-`IniSafety` 编译实际 INI、标记、清理、命令、副本遍历和安装复制代码，直接读写隔离清单，替换 Shell、渲染与数据目录。覆盖同名 ICO、第三方图标、旧式索引、多次换色、首次撤销及清单并发。验证被占用/损坏文件、锁超时、恢复文件冲突、并发事务、离线清理、深层副本及复制回滚。
+`IniSafety` 编译实际 INI、标记、清理、命令、副本遍历和安装复制代码，直接读写隔离清单，替换 Shell、渲染与数据目录。覆盖同名 ICO、第三方图标、旧式索引、多次换色、首次撤销及清单并发。验证被占用/损坏文件、锁超时、恢复文件冲突、并发事务、离线清理、深层副本及复制回滚。 本次还覆盖原生预览签名不随样式刷新时间戳变化、文件内容改变时按需重抓，以及并发调用只抓取/发布一次。
 
-`RenderSafety` 编译实际壳缓存和原生预览缓存代码，使用确定性的测试位图替换系统图标来源，验证副本所有权、多线程加载/绘制/重置、签名失效重抓、损坏缓存以及抓图失败后重试。签名计算、Shell 抓图和图像可信度检查使用测试替身，不代表真实 Explorer 预览已验收。
+`RenderSafety` 编译实际壳缓存、原生预览缓存与 ICO 编码代码，使用确定性的测试位图替换系统图标来源，验证副本所有权、多线程加载/绘制/重置、签名失效重抓、损坏缓存、抓图失败后重试，以及旧图被内存映射时更新多分辨率 ICO。签名计算、Shell 抓图和图像可信度检查使用测试替身，不代表真实 Explorer 预览已验收。
+
+`FolderIconStyleSafety` 的 11 项检查验证三款样式的编号、轮廓、Win10 分层素材和缩略图透视，以及 macOS 在 16–256px 下的空/非空纸边、前盖和阴影。`IniSafety` 还覆盖固定路径下的资源号轮换、旧索引迁移、被映射的纯色图标、共享文件名、快速切换取消、第三方修改保护和写入失败回滚。
+
+实机验收：保持同一窗口打开，在小图标、列表、详细信息、大图标和超大图标下连续切换 Win11 → Win10 → Win11 → macOS → Win11，检查纯色、带图片、自定义色、文档及子目录标记，不按 F5 或重新进入目录。小图标回归还要在隔离目录里模拟替换 Win10 ICO 后、提交 INI 前中断，让列表先按旧 Win11 引用读取竖版图标，再切回 Win11，应恢复横版。macOS 添加第一个普通文件时只露窄纸边，编辑或增加文件不重画；删除最后一个文件或子目录后恢复空文件夹。
 
 `LogSafety` 编译实际日志路径解析和尾部读取代码，验证程序目录日志、旧数据目录回退、并发读写、UTF-8 尾部读取和锁定错误处理。
 
@@ -115,7 +120,7 @@ AppNotifications.Show("操作已完成");
 
 ## 自定义图标嵌入同步
 
-IniSafety 默认还编译正式 EmbeddedIcon，实现 Z85 分块、可选 Brotli、长度/哈希/当前引用校验和逐帧验证。63 项默认检查中包含 18 项同步检查，覆盖独立空数据目录模拟第二台电脑、只读 INI、不改写接收文件、缺失/损坏本机副本、旧标记补写与失败退避、换图/换色/清除、Shell 改写载荷后的补回、未知版本和损坏/截断输入、2 MiB ICO 及 8 MiB INI 上限。
+IniSafety 默认还编译正式 EmbeddedIcon，实现 Z85 分块、可选 Brotli、长度/哈希/当前引用校验和逐帧验证。79 项默认检查中包含 18 项同步检查，覆盖独立空数据目录模拟第二台电脑、只读 INI、不改写接收文件、缺失/损坏本机副本、旧标记补写与失败退避、换图/换色/清除、Shell 改写载荷后的补回、未知版本和损坏/截断输入、2 MiB ICO 及 8 MiB INI 上限。
 
 ~~~powershell
 & .\tools\dotnet\dotnet.exe run --project .\tools\tests\IniSafety\IniSafety.csproj --configuration Release --no-launch-profile
@@ -123,7 +128,7 @@ IniSafety 默认还编译正式 EmbeddedIcon，实现 Z85 分块、可选 Brotli
 & .\tools\dotnet\dotnet.exe run --project .\tools\tests\IniSafety\IniSafety.csproj --configuration Release --no-launch-profile -- --native-shell
 ~~~
 
-三项原生检查分别使用 64 KiB、512 KiB、2 MiB 的有效传统 ICO（附加随机尾部数据以覆盖大文件且保留原始字节），通过实际 SHGetSetFolderCustomSettings 设置/清除，经 Windows INI 接口查询最终图标引用，再模拟空本机缓存还原完整图像。不会访问已安装设置、修改注册表或测试真实 SMB。实现和实际两机验收步骤见 docs/embedded-icon-sync.md。
+四项原生检查中，一项验证上色和切换样式时 Shell 资源号与最终 INI 一致，另三项分别使用 64 KiB、512 KiB、2 MiB 的有效传统 ICO（附加随机尾部数据以覆盖大文件且保留原始字节），通过实际 SHGetSetFolderCustomSettings 设置/清除，经 Windows INI 接口查询最终图标引用，再模拟空本机缓存还原完整图像。不会访问已安装设置、修改注册表或测试真实 SMB。实现和实际两机验收步骤见 docs/embedded-icon-sync.md。
 
 ## 右键菜单图标
 

@@ -17,7 +17,11 @@
     <Compile Include="../../../src/core/Lists.cs" Link="Core/Lists.cs" />
     <Compile Include="../../../src/core/UiBridge.cs" Link="Core/UiBridge.cs" />
     <Compile Include="../../../src/core/Ini.cs" Link="Core/Ini.cs" />
+    <Compile Include="../../../Services/FolderIconStylePolicy.cs" Link="Services/FolderIconStylePolicy.cs" />
+    <Compile Include="../../../src/core/FolderStyleRefresh.cs" Link="Core/FolderStyleRefresh.cs" />
+    <Compile Include="../../../src/core/FolderStyleAssets.cs" Link="Core/FolderStyleAssets.cs" />
     <Compile Include="../../../src/core/Cache.cs" Link="Core/Cache.cs" />
+    <Compile Include="../../../src/core/NativePreviewCache.cs" Link="Core/NativePreviewCache.cs" />
     <Compile Include="../../../src/core/Mark.cs" Link="Core/Mark.cs" />
     <Compile Include="../../../src/core/Command.cs" Link="Core/Command.cs" />
     <Compile Include="../../../src/core/AutoDemark.cs" Link="Core/AutoDemark.cs" />

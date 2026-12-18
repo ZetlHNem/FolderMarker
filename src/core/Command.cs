@@ -68,7 +68,6 @@ internal static partial class Program
             }
 
             string ioFolder = Io(folder);
-            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
             string iniPath = Path.Combine(ioFolder, "desktop.ini");
 
             if (action == "set")
@@ -85,21 +84,18 @@ internal static partial class Program
                 color = color.ToLowerInvariant();
                 bool isCustom = ci < 0;
 
-                // 自定义色没有预生成的内置 ico：把系统纯壳染色现做一颗，
-                // 落在本机缓存（<hash>-c<hex>.ico），纯色和三明治共用此名。
+                int style = FolderIconStyle;
+                // 自定义色的纯色和预览共用同一缓存名。等判断完内容再生成，
+                // 不能直接沿用上次换色前的壳或已经不该显示的 macOS 纸边。
                 string iconPath;
                 if (isCustom)
                 {
                     iconPath = Path.Combine(CacheIconDir(), CacheIconName(folder, color));
-                    if (!File.Exists(Io(iconPath)))
-                    {
-                        BuildPlainCustomIco(iconPath, cHue, cSat);
-                    }
                 }
                 else
                 {
-                    iconPath = Path.Combine(Path.Combine(baseDir, "icons"), color + ".ico");
-                    if (!File.Exists(Io(iconPath)))
+                    iconPath = FolderStyleIconPath(color);
+                    if (!EnsureFolderStyleIcon(color))
                     {
                         ShowFailure("找不到内置图标文件：\r\n\r\n" + iconPath
                             + "\r\n\r\n安装目录里的 icons 被清理掉了，重新安装一次即可。");
@@ -110,7 +106,7 @@ internal static partial class Program
                 int hr;
                 bool applied;
                 bool fallbackWritten = true;
-                bool usedCacheIcon = false;
+                bool renderedContent = false;
                 string cacheIcoPath = null;
                 DateTime nudgeBase = DateTime.MinValue;
                 using (PathLock(iniPath))
@@ -121,45 +117,38 @@ internal static partial class Program
                     FolderState before = FolderState.Capture(ioFolder);
                     if (!before.Valid) return 6;
                     FolderState stored = OriginalState(snapshot, before);
-                    TryParseMarker(ReadIconResourceLines(snapshot), out _, out string previousColor, out _);
+                    string previous = ReadIconResourceLines(snapshot);
+                    TryParseMarker(previous, out _, out string previousColor, out _);
+                    int iconIndex = NextStyleIconIndex(previous, style);
 
-                    // 含图片/视频的文件夹：按 Windows 的三层公式（imageres 5 背板 + 内容缩略图 + 6 前盖）
+                    // Win10 文件夹预览将最多两个原生 Shell 缩略图和一个内层文件夹叠在 imageres 5/6 两层之间
                     // 合成「彩色外壳 + 内容预览」。ico 只写进本机缓存，绝不落到共享盘文件夹里。
                     // 普通文件夹仍然直接用安装包里现成的纯色 ico。
                     string cacheIconName = null;
-                    if (FindFirstMediaFile(folder) != null)
+                    if (HasThumbnailContent(folder))
                     {
                         string cname = CacheIconName(folder, color);
                         string cpath = Path.Combine(CacheIconDir(), cname);
                         string built = TryBuildThumbnailIcon(folder, color, cpath);
                         if (built != null)
                         {
+                            renderedContent = true;
                             iconPath = built;
                             cacheIconName = cname;
                             cacheIcoPath = cpath;
-                            usedCacheIcon = true;
                         }
                         else
                         {
                             DebugLog("thumb skip: 合成失败，退回纯色图标 " + folder);
-                            if (isCustom)
-                            {
-                                // 自定义色：纯色 ico 也必须落在 cache 里
-                                double ph = cHue;
-                                double ps = cSat;
-                                try { BuildPlainCustomIco(iconPath, ph, ps); } catch { }
-                                cacheIconName = CacheIconName(folder, color);
-                                cacheIcoPath = iconPath;
-                                usedCacheIcon = true;
-                            }
                         }
                     }
+                    if (isCustom && !renderedContent) BuildPlainCustomIco(iconPath, cHue, cSat);
 
                     string icoName = Path.GetFileName(iconPath);
                     System.Diagnostics.Stopwatch swStep = System.Diagnostics.Stopwatch.StartNew();
                     // 先登记，再写 Shell。清单忙时不能留下无法追踪的标记。
                     bool added = AddMarked(folder);
-                    try { hr = ApplyIcon(folder, iconPath); }
+                    try { hr = ApplyIcon(folder, iconPath, iconIndex); }
                     catch (Exception ex)
                     {
                         TryLog(ex);
@@ -174,7 +163,7 @@ internal static partial class Program
                     if (hr != 0 || !MarkApplied(iniPath, icoName))
                     {
                         DebugLog("api set hr=0x" + hr.ToString("X8") + " no-icon-in-ini -> legacy for " + folder);
-                        fallbackWritten = WriteMark(iniPath, iconPath, folder);
+                        fallbackWritten = WriteMark(iniPath, iconPath, folder, iconIndex);
                     }
 
                     // SHGetSetFolderCustomSettings 写的是本机绝对路径（含用户名/盘符），
@@ -188,7 +177,6 @@ internal static partial class Program
                             // 自定义纯色：ico 也在 cache，让缓存+签名机制接管
                             cacheIconName = CacheIconName(folder, color);
                             cacheIcoPath = iconPath;
-                            usedCacheIcon = true;
                         }
                         envRel = "cache" + Path.DirectorySeparatorChar + cacheIconName;
                     }
@@ -197,14 +185,14 @@ internal static partial class Program
                         envRel = "icons" + Path.DirectorySeparatorChar + color + ".ico";
                     }
 
-                    bool envPathWritten = RewriteIconAsEnvPath(iniPath, icoName, envRel);
+                    bool envPathWritten = RewriteIconAsEnvPath(iniPath, icoName, envRel, iconIndex);
 
                     // 颜色替换图片时，同时提交恢复记录并移除内嵌图片。
                     applied = fallbackWritten && envPathWritten && MarkApplied(iniPath, icoName);
                     if (applied)
                     {
                         // Shell 有时会截断其他段；只接受它的图标变更，其余字段来自原始快照。
-                        var updated = SetIconResource(StripMarkKeys(snapshot), @"%LOCALAPPDATA%\FolderMarker\" + envRel + ",0");
+                        var updated = SetIconResource(StripMarkKeys(snapshot), IndexedIcon(@"%LOCALAPPDATA%\FolderMarker\" + envRel, iconIndex));
                         applied = WriteIni(iniPath, WithOriginalState(updated, stored));
                     }
                     if (!applied)
@@ -254,11 +242,12 @@ internal static partial class Program
                     NudgeWriteTime(folder, nudgeBase, 1 + ValidColorIndex(color));
                 }
 
-                if (usedCacheIcon && cacheIcoPath != null)
+                if (cacheIcoPath != null)
                 {
                     // 属性和时间戳在上面已还原（再往后挪了几毫秒），此时再写签名，
                     // 守护进程第一次巡检才不会因为 mtime 对不上白重画一次。
-                    WriteCacheSig(cacheIcoPath, ContentSignature(folder));
+                    WriteCacheSig(cacheIcoPath, style == FolderMarker.WinUI3.Services.FolderIconStylePolicy.MacOS
+                        ? MacContentSignature(renderedContent) : ContentSignature(folder));
                 }
 
                 return 0;

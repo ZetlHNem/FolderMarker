@@ -79,11 +79,16 @@ internal static partial class Program
             }
         }
 
+        string target = Io(path);
+        string temp = Io(path + "." + Guid.NewGuid().ToString("N") + ".tmp");
         try
         {
-            using (FileStream fs = new FileStream(Io(path), FileMode.Create, FileAccess.Write))
+            // Explorer 可能已经把 ico 映射进图像缓存，直接 FileMode.Create
+            // 会失败（ERROR_USER_MAPPED_FILE）。先写旁路临时文件，再原子替换，
+            // 这样快速切换样式时不会因为旧图仍被 Shell 使用而保留旧内容。
+            using (FileStream fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
-                BinaryWriter bw = new BinaryWriter(fs);
+                using BinaryWriter bw = new BinaryWriter(fs);
 
                 bw.Write((ushort)0);
                 bw.Write((ushort)1);
@@ -114,12 +119,20 @@ internal static partial class Program
                 bw.Flush();
             }
 
+            // 即使读者允许 FileShare.Delete，Move(overwrite: true) 也可能被已有
+            // 映射拒绝。Replace 允许旧读者继续读旧文件，新读者看到完整的新图。
+            if (File.Exists(target)) File.Replace(temp, target, null);
+            else File.Move(temp, target);
             return true;
         }
         catch (Exception ex)
         {
             TryLog(ex);
             return false;
+        }
+        finally
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { }
         }
     }
 

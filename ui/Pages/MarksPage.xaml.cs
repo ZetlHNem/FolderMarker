@@ -556,7 +556,11 @@ namespace FolderMarker.WinUI3.Pages
                 string ico = Engine.IconPathOf(it.Path);
                 DetailIcon.Source = string.IsNullOrEmpty(ico)
                     ? null
-                    : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(ico));
+                    : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage
+                    {
+                        CreateOptions = Microsoft.UI.Xaml.Media.Imaging.BitmapCreateOptions.IgnoreImageCache,
+                        UriSource = new Uri(ico)
+                    };
             }
             catch { DetailIcon.Source = null; }
 

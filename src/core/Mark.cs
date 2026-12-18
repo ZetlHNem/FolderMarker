@@ -162,16 +162,16 @@ internal static partial class Program
     /// envRel 形如 icons\red.ico 或 cache\&lt;hash&gt;-red.ico。
     /// 同时把 shell 顺手写的 IconFile / IconIndex 摘掉，保持干净。
     /// </summary>
-    private static bool RewriteIconAsEnvPath(string iniPath, string iconName, string envRel)
+    private static bool RewriteIconAsEnvPath(string iniPath, string iconName, string envRel, int index = 0)
     {
         try
         {
-            using (PathLock(iniPath)) { return RewriteIconAsEnvPathLocked(iniPath, iconName, envRel); }
+            using (PathLock(iniPath)) { return RewriteIconAsEnvPathLocked(iniPath, iconName, envRel, index); }
         }
         catch (IOException ex) { TryLog(ex); return false; }
     }
 
-    private static bool RewriteIconAsEnvPathLocked(string iniPath, string iconName, string envRel)
+    private static bool RewriteIconAsEnvPathLocked(string iniPath, string iconName, string envRel, int index)
     {
         try
         {
@@ -180,7 +180,7 @@ internal static partial class Program
                 return false;
             }
 
-            string envIcon = "%LOCALAPPDATA%\\FolderMarker\\" + envRel + ",0";
+            string envIcon = IndexedIcon("%LOCALAPPDATA%\\FolderMarker\\" + envRel, index);
 
             List<string> lines;
             if (!TryReadIni(iniPath, out lines)) { return false; }
@@ -246,14 +246,14 @@ internal static partial class Program
     /// 让 shell 自己写 desktop.ini 并刷新外观缓存。
     /// iconPath 传空字符串表示「取消自定义图标」，文件夹恢复默认样子。
     /// </summary>
-    private static int ApplyIcon(string folder, string iconPath)
+    private static int ApplyIcon(string folder, string iconPath, int iconIndex = 0)
     {
         SHFOLDERCUSTOMSETTINGS fcs = new SHFOLDERCUSTOMSETTINGS();
         fcs.dwSize = (uint)Marshal.SizeOf(typeof(SHFOLDERCUSTOMSETTINGS));
         fcs.dwMask = FCSM_ICONFILE;
         fcs.pszIconFile = iconPath;
         fcs.cchIconFile = 0;
-        fcs.iIconIndex = 0;
+        fcs.iIconIndex = iconIndex;
 
         return SHGetSetFolderCustomSettings(ref fcs, folder, FCS_FORCEWRITE);
     }
@@ -556,16 +556,16 @@ internal static partial class Program
         catch { }
     }
 
-    private static bool WriteMark(string iniPath, string iconPath, string folder)
+    private static bool WriteMark(string iniPath, string iconPath, string folder, int index)
     {
         try
         {
-            using (PathLock(iniPath)) { return WriteMarkLocked(iniPath, iconPath, folder); }
+            using (PathLock(iniPath)) { return WriteMarkLocked(iniPath, iconPath, folder, index); }
         }
         catch (IOException ex) { TryLog(ex); return false; }
     }
 
-    private static bool WriteMarkLocked(string iniPath, string iconPath, string folder)
+    private static bool WriteMarkLocked(string iniPath, string iconPath, string folder, int index)
     {
         // 以前这里是 StripSection(".ShellClassInfo") 整段重写 —— 会把用户自己放的
         // InfoTip / IconArea_Image / Logo 之类一起删掉（清了才发现，找不回来）。
@@ -609,11 +609,13 @@ internal static partial class Program
             result.Add(lines[i]);
         }
 
+        string iconIndex = "IconIndex=" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string iconResource = "IconResource=" + IndexedIcon(iconPath, index);
         if (header >= 0)
         {
-            result.Insert(header + 1, "IconIndex=0");
+            result.Insert(header + 1, iconIndex);
             result.Insert(header + 1, "IconFile=" + iconPath);
-            result.Insert(header + 1, "IconResource=" + iconPath + ",0");
+            result.Insert(header + 1, iconResource);
         }
         else
         {
@@ -628,9 +630,9 @@ internal static partial class Program
             }
 
             result.Add("[.ShellClassInfo]");
-            result.Add("IconResource=" + iconPath + ",0");
+            result.Add(iconResource);
             result.Add("IconFile=" + iconPath);
-            result.Add("IconIndex=0");
+            result.Add(iconIndex);
         }
 
         if (!WriteIni(iniPath, result))

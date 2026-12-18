@@ -2,7 +2,7 @@
 
 # 文件夹标记 · FolderMarker
 
-![version](https://img.shields.io/badge/version-3.1.2-blue)
+![version](https://img.shields.io/badge/version-3.2.0-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 ![.NET](https://img.shields.io/badge/.NET-8.0%20self--contained-512BD4)
 ![ui](https://img.shields.io/badge/UI-WinUI%203-0078D4)
@@ -17,11 +17,22 @@
 
 <img src="docs/banner.png" alt="文件夹标记界面展示" width="100%">
 
+## v3.2.0 新增三款文件夹样式
+
+在 **管理台 → 外观 → 文件夹样式** 选择喜欢的外形。已有颜色标记会随之刷新，自己导入的图片图标保持原样。
+
+| Win10 | Win11（默认） | macOS 风格 |
+|:---:|:---:|:---:|
+| <img src="docs/folder-win10.png" width="96" alt="Win10 竖版文件夹"> | <img src="docs/folder-win11.png" width="96" alt="Win11 横版文件夹"> | <img src="docs/folder-macos.png" width="96" alt="macOS 风格圆角文件夹"> |
+| 大图标叠放最多两份文件预览和一个子文件夹 | 保留 Windows 的照片、视频预览 | 空文件夹合拢，有内容时露出一条白色纸边 |
+
+支持快速连续切换。切回 Win11 时，资源管理器的小图标、列表与详细信息视图也会更新。使用共享盘时，建议各台电脑暂时选择相同的样式。
+
 ## 亮点
 
-- **原生观感**：基于系统原生文件夹图标换色，不是重绘替代品；渐变、阴影、标签页细节全保留
+- **文件夹外观** 支持 Win10、Win11 和 macOS 风格，预设色和自定义颜色都能搭配使用
 - **即时生效**：点完不到半秒变色，已打开的窗口也会重绘；不弹窗、不闪命令行
-- **内容预览保留**：带照片/视频的文件夹只染外壳，缩略图预览原样保留
+- **Win11 内容预览** 只为文件夹外壳着色，保留照片与视频缩略图
 - **颜色自由**：7 种预设色 + 取色面板 / RGB / HEX 自定义色，还能一键「恢复上次颜色」
 - **自定义图标**：ICO / PNG / JPG，多选文件夹一次应用，图标库按内容哈希独立保存
 - **自动跟随**：守护进程开机自启，内容变化自动重画；跨电脑 / 网络共享盘同步标记与图标
@@ -44,7 +55,7 @@
 
 右键 →「文件夹标记 → 管理…」打开管理台：**常规、标记清单、守护进程、共享盘同步、日志、外观、设置、关于**。清单支持搜索、筛选、批量改色、单行预览、拖入即标；行预览与批量勾选是两套独立状态。
 
-文件夹的「修改日期」最多被挪动 2~4 秒（资源管理器只显示到分钟，看不出来）——这是让缩略图缓存失效、立刻换色的必要手段。
+部分操作会调整文件夹的修改时间以刷新资源管理器缩略图。此版本中，反复重建使用自定义颜色的空文件夹可能累积时间偏移。
 
 ## 命令行
 
@@ -81,7 +92,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_all.ps1
 1. 编译 WinUI 3 主程序与独立卸载入口 `Uninstall.exe`
 2. 整理运行资源，裁剪多余语言目录
 3. 编译原生 COM DLL（`FolderMarker.Shell.dll`）、打包并签名 `dist\FolderMarkerShell.msix`
-4. 检测到 Inno Setup 7 时，自动打 `dist\FolderMarker-setup-v3.1.2.exe`；没装则跳过安装包，其余照常完成
+4. 检测到 Inno Setup 7 时，自动打 `dist\FolderMarker-setup-v3.2.0.exe`；没装则跳过安装包，其余照常完成
 
 **前置条件**：Windows + .NET 8 SDK（项目自带 `tools\dotnet`）、zig（`tools\zig`）、Windows SDK 构建工具（`tools\sdktools`）。Inno Setup 7 只影响最后的安装包步骤。
 
@@ -119,7 +130,7 @@ FolderMarker/
 
 - **为什么不用自己写 desktop.ini**：实测直接写 ini 加各种通知 API 都不变色——资源管理器按文件夹缓存外观，连 F5 都不重读。只有 `SHGetSetFolderCustomSettings(FCSM_ICONFILE, FCS_FORCEWRITE)` 能强制刷新，这是唯一让已打开窗口立刻重绘的入口。
 - **图标不写进被标记的文件夹**：`desktop.ini` 指向 `%LOCALAPPDATA%\FolderMarker\cache\<hash>-<颜色>.ico`，每台电脑各自生成本机缓存，可跨电脑/网络共享盘同步。自定义图标另按完整 ICO 内容哈希存进 `imported-icons\` 图标库。
-- **自带图标/带内容预览的文件夹只染外壳**：从 `imageres.dll` 取壳做参照，逐像素分类壳与内容，只把壳的色相换成目标色；内容、卡片、位置全部来自 Windows 原图。抓不到原版缩略图时退回纯色 ico。
+- **Win11 内容预览只染外壳**：从 `imageres.dll` 取壳做参照，逐像素分类壳与内容，只把壳的色相换成目标色；内容、卡片、位置全部来自 Windows 原图。抓不到原版缩略图时退回纯色 ico。
 - **不留痕迹**：标记前记下时间戳和属性写进 `[FolderMarkerState]`，清除时整份还原；用户原有的 `InfoTip` / `IconArea_Image` 保留。
 - **Win11 主菜单**：主菜单只加载带包身份的 `IExplorerCommand`，纯注册表写法一律被收进「显示更多选项」。所以用原生 COM + sparse MSIX 包，证书必须装进**本机**根存储。经典菜单由当前用户注册表提供，两者调用同一套业务入口。
 - **图标样式**：托盘样式运行时热切换；快捷菜单样式切换时更新全部注册表图标路径，原生扩展每次弹菜单读取样式设置，颜色圆点始终保持彩色。
@@ -130,7 +141,7 @@ FolderMarker/
 - 每个 Windows 用户都要装一次（程序在 `%LOCALAPPDATA%`，MSIX 是 per-user 注册）。
 - 共享盘跨机同时修改没有分布式锁或冲突合并，不是跨机事务。
 - 真实 SMB/NAS 双机同步、最新安装链路的无人值守流程仍需按 [验收清单](docs/功能与逻辑说明.md#22-备份与人工验收清单) 实测。
-- 内容预览是「第一个图片/视频」的缩略图快照，可能有延迟（可手动 `refresh none force`）。
+- Win11 内容预览是「第一个图片/视频」的缩略图快照，可能有延迟（可手动 `refresh none force`）。
 - **日常只常驻一个 `FolderMarker.exe`**：托盘、WinUI 右键菜单、管理窗口和后台守护共用进程。关闭管理窗口不会停止守护；托盘「退出」只移除图标。要完全退出，先停止守护，再关掉管理窗口和托盘。请在「守护进程」页查看状态，不要按 PID 结束进程。
 - 再次从开始菜单启动时，临时入口会通知现有实例并退出。资源管理器标色、取色、批量操作及安装更新等独立命令仍可能短暂出现额外进程。
 - 通知只在管理窗口进程内，不是跨进程或 Windows 通知中心。
@@ -142,7 +153,7 @@ FolderMarker/
 
 - `icons/src/artist_palette_color.svg`：基于 [Microsoft Fluent Emoji](https://github.com/microsoft/fluentui-emoji) 的 Artist Palette，MIT License，Copyright (c) Microsoft Corporation。
 - `icons/sidebar-fluent/`：Fluent 风格侧栏图标，保留 SVG 源文件。
-- 其余图标为本项目自绘或基于开源素材调整。
+- `icons/folder-styles/win10-native/` 使用 Windows 10 22H2 的文件夹图层与小图标。Windows 系统图标权利归 Microsoft 所有。
 
 ## 许可
 

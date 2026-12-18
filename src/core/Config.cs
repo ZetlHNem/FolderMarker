@@ -18,7 +18,7 @@ internal static partial class Program
     // 现在统一到 settings.txt；settings.ini 只作为升级兜底读一次。
 
     /// <summary>程序版本号（与 FolderMarker.iss 的 MyAppVersion 保持一致）</summary>
-    private const string AppVersion = "3.1.2";
+    private const string AppVersion = "3.2.0";
 
     private static string SettingsPath()
     {
@@ -172,6 +172,11 @@ internal static partial class Program
         Directory.CreateDirectory(dir);
         return dir;
     }
+
+    internal static int FolderIconStyle => FolderMarker.WinUI3.Services.FolderIconStylePolicy.Validate(
+        GetSettingInt("FolderIconStyle", FolderMarker.WinUI3.Services.FolderIconStylePolicy.Default));
+
+    private static string BundledIconDir() => Path.Combine(AppContext.BaseDirectory, "icons");
 
     /// <summary>给「已有自定义图标」的文件夹合成出来的图标放这里（只算路径，不建目录）</summary>
     private static string CustomIconDir()

@@ -19,9 +19,9 @@
     <LangVersion>latest</LangVersion>
     <!-- Product identity stays stable across versions; version is stored separately. -->
     <AssemblyName>FolderMarker</AssemblyName>
-    <Version>3.1.2</Version>
-    <FileVersion>3.1.2.0</FileVersion>
-    <AssemblyVersion>3.1.2.0</AssemblyVersion>
+    <Version>3.2.0</Version>
+    <FileVersion>3.2.0.0</FileVersion>
+    <AssemblyVersion>3.2.0.0</AssemblyVersion>
     <!-- 3.0 不编译 WPF UI 诊断代码（RunUi / uiprobe / WinUi 样式断言） -->
     <DefineConstants>$(DefineConstants);FM_WINUI3;DISABLE_XAML_GENERATED_MAIN</DefineConstants>
     <NoWarn>$(NoWarn);CA1416</NoWarn>
@@ -48,6 +48,10 @@
     <None Include="icons\**" />
     <!-- 托盘与菜单运行时 ICO（含 H/L 和自定义图标）随 exe 输出。 -->
     <None Update="icons\*.ico;icons\submenu\*.ico">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+    <!-- Win10 22H2 native size variants for the closed-folder shell. -->
+    <None Update="icons\folder-styles\win10-native\*.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </None>
     <!-- 标题栏左上角要用 app-1024.png，必须跟 exe 一起输出到 icons\ 下 -->

@@ -228,6 +228,18 @@ namespace FolderMarker.WinUI3.Services
             set => SetSetting("TrayIconStyle", IconStylePolicy.Validate(value));
         }
 
+        /// <summary>Built-in folder icon template: 0=Win10, 1=Win11, 2=macOS.</summary>
+        public static int FolderIconStyle
+        {
+            get => global::Program.FolderIconStyle;
+            set => SetSetting("FolderIconStyle", FolderIconStylePolicy.Validate(value));
+        }
+
+        public static bool RefreshFolderStyle(System.Threading.CancellationToken stop) => global::Program.RefreshFolderStyle(stop);
+
+        public static string FolderIconPreviewPath(int style) =>
+            global::Program.GetFolderIconStylePreviewPath(FolderIconStylePolicy.Validate(style));
+
         /// <summary>
         /// 快捷菜单图标样式：0=彩色、1=白色、2=黑色、3=跟随系统菜单。
         /// 改了立即更新注册表 Icon 值，下次打开右键菜单生效。

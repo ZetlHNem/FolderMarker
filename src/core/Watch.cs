@@ -4,6 +4,7 @@ using System.Drawing;
 using System.IO;
 using System.Text;
 using System.Threading;
+using FolderMarker.WinUI3.Services;
 #if !FM_WINUI3
 using WF = System.Windows.Forms;
 #endif
@@ -63,19 +64,33 @@ internal static partial class Program
 
         liveIcon = iconName;
 
-        if (FolderMarker.WinUI3.Services.CustomIconImage.IsToken(color))
+        if (CustomIconImage.IsToken(color))
             return RefreshImportedIcon(folder, iconName, color);
 
+        int style = FolderIconStyle;
+        if (Array.IndexOf(ValidColors, color) >= 0 && !EnsureFolderStyleIcon(color))
+            return false;
+
+        // 切换被打断或素材版本升级时，也必须把新引用发布到已打开的小图标列表。
+        // 从共享盘首次读到的标记没有本地签名；只为它生成本机缓存，不强制重写 INI。
         if (!isCache)
         {
-            return TryUpgradePlain(folder, iniPath, color, force, out liveIcon);
+            string[] plainState = ReadPlainState(PlainStatePath(folder, color));
+            string previousStamp = plainState != null && plainState.Length >= 3 ? plainState[2] : null;
+            bool styleChanged = FolderIconStylePolicy.RequiresRenderRebuild(previousStamp, style);
+            if (styleChanged && !string.IsNullOrEmpty(previousStamp))
+                return RefreshStyleMark(folder, iniPath, style, default, out liveIcon);
+            return TryUpgradePlain(folder, iniPath, color, force || styleChanged, out liveIcon);
         }
 
         string ico = Path.Combine(CacheIconDir(), iconName);
         string cachedSig = ReadCacheSig(ico);
         string sig = ComputeSignature(folder, cachedSig);
+        if (string.IsNullOrEmpty(sig) || style != FolderIconStyle) return false;
         bool missing = !File.Exists(Io(ico));
         bool changed = !string.Equals(cachedSig, sig, StringComparison.Ordinal);
+        bool renderChanged = string.IsNullOrEmpty(cachedSig)
+            || !cachedSig.StartsWith(ContentSignaturePrefix(style), StringComparison.Ordinal);
 
         if (!force && !missing && !changed)
         {
@@ -84,12 +99,16 @@ internal static partial class Program
 
         // 「内容变化自动跟随」可以关掉：这时只补缺失的缓存，内容变了不重画
         // （省 CPU / 不想后台一直重画大文件夹时用）
-        if (!force && !missing && changed && GetSettingInt("AutoFollow", 1) == 0)
+        if (!force && !missing && changed && !renderChanged && GetSettingInt("AutoFollow", 1) == 0)
         {
             return false;
         }
 
-        if (FindFirstMediaFile(folder) == null)
+        // macOS 自定义色的空/非空共用同一个 ICO，纸边改变时也要换资源号。
+        if (changed && !string.IsNullOrEmpty(cachedSig) && (renderChanged || style == FolderIconStylePolicy.MacOS))
+            return RefreshStyleMark(folder, iniPath, style, default, out liveIcon);
+
+        if (!HasThumbnailContent(folder))
         {
             // 媒体文件被删光了。以前这里直接 return，图标会永远停在旧照片上。
             if (DowngradeToPlain(folder, iniPath, color))

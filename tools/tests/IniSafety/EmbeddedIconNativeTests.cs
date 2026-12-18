@@ -37,6 +37,30 @@ internal static partial class Program
     {
         // Explicitly opt-in: real Shell calls only touch this run's newly
         // created folders. No installed settings, registry or real shares.
+        yield return ("real Shell receives and preserves rotating indices on color marks and style switches", () =>
+        {
+            string folder = NewFolder("native-style"), ini = Path.Combine(folder, "desktop.ini");
+            var indices = new List<int>();
+            StyleShellAction = (target, path, index) =>
+            {
+                Require(SamePath(target.TrimEnd('\\'), folder), "unexpected Shell target");
+                var settings = new NativeIconSettings { Size = (uint)Marshal.SizeOf<NativeIconSettings>(), Mask = 16, Icon = path, IconIndex = index };
+                indices.Add(index);
+                return NativeSetIcon(ref settings, target, 2);
+            };
+            Require(EngineMain(new[] { "set", "red", folder }) == 0, "initial native color mark failed");
+            Require(indices.Count == 1 && indices[0] < -1 && ReadIconResourceRaw(ini).EndsWith("," + indices[0]), "initial index lost");
+            foreach (int style in new[] { 0, 1, 2, 1 })
+            {
+                FolderIconStyle = style;
+                using (PathLock(ini))
+                    Require(EnsureFolderStyleIcon("red") && RefreshStyleMark(folder, ini, style, default), "native style switch failed");
+                var value = new StringBuilder(2048);
+                GetPrivateProfileStringW(".ShellClassInfo", "IconResource", "", value, 2048, ini);
+                Require(value.ToString() == IndexedIcon(IconReferencePath(PlainIconValue("red")), indices[^1]), "Shell read a different key");
+            }
+            Require(indices.Distinct().Count() == 5, "style switches reused an old key");
+        });
         foreach (int size in new[] { 64 * 1024, 512 * 1024, CustomIconImage.MaxBytes })
         {
             int bytes = size;

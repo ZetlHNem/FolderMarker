@@ -12,7 +12,7 @@ using System.Text;
 internal static partial class Program
 {
     /// <summary>整张位图按 RecolorSandwich 的壳分支同一公式做 HSV 换色相</summary>
-    private static void TintBitmapHsv(Bitmap bmp, double hueN, double satTarget)
+    private static void TintBitmapHsv(Bitmap bmp, double hueN, double satTarget, bool keepPaper = false)
     {
         bool gray = satTarget <= 0.001;
         Rectangle r = new Rectangle(0, 0, bmp.Width, bmp.Height);
@@ -31,6 +31,7 @@ internal static partial class Program
                     int i = row + x * 4;
                     if (buf[i + 3] == 0) { continue; }
                     double bv = buf[i] / 255.0, gv = buf[i + 1] / 255.0, rv = buf[i + 2] / 255.0;
+                    if (keepPaper && rv > 0.88 && gv > 0.88 && bv > 0.88) continue;
                     if (gray)
                     {
                         int lv = (int)((0.299 * rv + 0.587 * gv + 0.114 * bv) * 255.0 * 0.72 + 0.5);
@@ -107,6 +108,35 @@ internal static partial class Program
         catch { }
         return null;
     }
+    /// <summary>Win10 文件夹预览：取前两个文件和一个子文件夹，按文件夹名自然序排列。</summary>
+    private static List<string> FindFolderPreviewEntries(string folder)
+    {
+        var files = new List<string>();
+        var directories = new List<string>();
+        try
+        {
+            foreach (string entry in Directory.EnumerateFileSystemEntries(Io(folder)))
+            {
+                string name = Path.GetFileName(entry);
+                if (string.IsNullOrWhiteSpace(name)
+                    || string.Equals(name, "desktop.ini", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, "thumbs.db", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(name, "ehthumbs.db", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith(".fm_tmp", StringComparison.OrdinalIgnoreCase)) continue;
+
+                if (Directory.Exists(Io(entry))) directories.Add(entry);
+                else if (File.Exists(Io(entry))) files.Add(entry);
+            }
+            files.Sort((a, b) => StrCmpLogicalW(Path.GetFileName(a), Path.GetFileName(b)));
+            directories.Sort((a, b) => StrCmpLogicalW(Path.GetFileName(a), Path.GetFileName(b)));
+            if (files.Count > 2) files.RemoveRange(2, files.Count - 2);
+            if (directories.Count > 1) directories.RemoveRange(1, directories.Count - 1);
+            files.AddRange(directories); // 子文件夹绘制在文件预览上方
+        }
+        catch { }
+        return files;
+    }
+
     /// <summary>老式 24bpp 图标没有 alpha 通道，透明度只能从 AND 掩码里读</summary>
     private static void ApplyMaskAlpha(IntPtr hdc, IntPtr hbmMask, int w, int h, byte[] bits)
     {

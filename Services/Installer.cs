@@ -26,7 +26,7 @@ namespace FolderMarker.WinUI3.Services
     {
         public const string AppName = "文件夹标记";
         public const string Publisher = "FolderMarker";
-        public const string Version = "3.1.2";
+        public const string Version = "3.2.0";
         public const int ShellExtVer = 25;   // v25: canonical FolderMarker.exe command target
 
         /// <summary>老版本 Inno 生成的卸载项，升级时要摘掉，否则「应用和功能」里会留一条死链。</summary>
@@ -80,6 +80,8 @@ namespace FolderMarker.WinUI3.Services
             using (var legacy = Registry.CurrentUser.OpenSubKey(OldInnoKey))
                 upgrade |= previous != null || legacy != null;
             var copies = new List<(string Source, string Target)>();
+            int folderIconStyle = Engine.FolderIconStyle;
+            string[] folderColors = { "red", "orange", "yellow", "green", "blue", "purple", "gray" };
             long total = 0;
             foreach (var f in files)
             {
@@ -91,6 +93,12 @@ namespace FolderMarker.WinUI3.Services
             {
                 foreach (var ico in Directory.GetFiles(iconsSrc, "*.ico"))
                 {
+                    string name = Path.GetFileNameWithoutExtension(ico);
+                    // The selected Win10/macOS shells share the stable icons\\<color>.ico paths.
+                    // Keep them intact during upgrades instead of replacing them with the bundled assets.
+                    if (folderIconStyle != FolderIconStylePolicy.Default
+                        && folderColors.Contains(name, StringComparer.OrdinalIgnoreCase))
+                        continue;
                     total += new FileInfo(ico).Length;
                     copies.Add((ico, Path.Combine(DataDir, "icons", Path.GetFileName(ico))));
                 }

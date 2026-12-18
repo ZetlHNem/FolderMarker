@@ -1,5 +1,7 @@
 using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -8,7 +10,7 @@ using FolderMarker.WinUI3.Services;
 namespace FolderMarker.WinUI3.Pages
 {
     /// <summary>
-    /// 外观页：外观主题 + 窗口材质两张可展开卡片。
+    /// 外观页：主题、文件夹样式和窗口材质。
     /// 头部一行放主设置（下拉框），点开头部后在缩进区里排详细行
     /// （取色器主题 / 纯色不透明度 / 深色亚克力加深），改动即时生效。
     /// </summary>
@@ -19,6 +21,9 @@ namespace FolderMarker.WinUI3.Pages
         // 抽屉动画句柄必须长期持有，Cancel 旧循环 / 防 Timer 被回收
         private DrawerAnimHandle _themeAnim;
         private DrawerAnimHandle _materialAnim;
+        private DrawerAnimHandle _folderStyleAnim;
+        // 页面可在重建期间重新打开；只让最后一次选择完成刷新并给出提示。
+        private static CancellationTokenSource _folderStyleRefresh;
 
         // 主题：0 跟随系统 / 1 浅色 / 2 深色
         private static readonly int[] ThemeValues = { 0, 1, 2 };
@@ -73,6 +78,10 @@ namespace FolderMarker.WinUI3.Pages
             InactiveFadeSwitch.IsOn = Engine.GetSetting("InactiveFade", 1) == 1;
             PickerTopSwitch.IsOn = Engine.GetSetting("PickerTopmost", 0) == 1;
 
+            LoadFolderStylePreview(FolderStyleWin10Preview, FolderIconStylePolicy.Win10);
+            LoadFolderStylePreview(FolderStyleWin11Preview, FolderIconStylePolicy.Win11);
+            LoadFolderStylePreview(FolderStyleMacPreview, FolderIconStylePolicy.MacOS);
+            UpdateFolderStyleCards(Engine.FolderIconStyle);
             // 卡片头部的彩色图标（和侧边栏同一套 Fluent 资源，从输出目录读）
             LoadHeaderIcon(ThemeIcon, "appearance.png");
             LoadHeaderIcon(MaterialIcon, "window-material.png");
@@ -96,6 +105,47 @@ namespace FolderMarker.WinUI3.Pages
             catch { }
         }
 
+        private static void LoadFolderStylePreview(Image target, int style)
+        {
+            try
+            {
+                string path = Engine.FolderIconPreviewPath(style);
+                if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                {
+                    var bitmap = new BitmapImage();
+                    bitmap.DecodePixelWidth = 112;
+                    bitmap.UriSource = new Uri(path);
+                    target.Source = bitmap;
+                }
+            }
+            catch { }
+        }
+
+        private void UpdateFolderStyleCards(int style)
+        {
+            bool loading = _loading;
+            _loading = true;
+            try
+            {
+                var normal = (Style)Resources["FolderStyleCard"];
+                var selected = (Style)Resources["SelectedFolderStyleCard"];
+                FolderStyleWin10Radio.IsChecked = style == FolderIconStylePolicy.Win10;
+                FolderStyleWin11Radio.IsChecked = style == FolderIconStylePolicy.Win11;
+                FolderStyleMacRadio.IsChecked = style == FolderIconStylePolicy.MacOS;
+                FolderStyleWin10Card.Style = style == FolderIconStylePolicy.Win10 ? selected : normal;
+                FolderStyleWin11Card.Style = style == FolderIconStylePolicy.Win11 ? selected : normal;
+                FolderStyleMacCard.Style = style == FolderIconStylePolicy.MacOS ? selected : normal;
+                FolderStyleSub.Text = FolderIconStylePolicy.Titles[style];
+                FolderStyleHeaderIcon.Source = style switch
+                {
+                    FolderIconStylePolicy.Win10 => FolderStyleWin10Preview.Source,
+                    FolderIconStylePolicy.MacOS => FolderStyleMacPreview.Source,
+                    _ => FolderStyleWin11Preview.Source
+                };
+            }
+            finally { _loading = loading; }
+        }
+
         /// <summary>Explicit feedback; shared host survives page navigation.</summary>
         private void Flash(string message) => AppNotifications.Show(message);
 
@@ -111,6 +161,50 @@ namespace FolderMarker.WinUI3.Pages
         {
             bool open = MaterialDetails.Visibility == Visibility.Collapsed;
             _materialAnim = DrawerAnimation.Toggle(MaterialDetails, open, _materialAnim, MaterialChevron);
+        }
+        private void ToggleFolderStyleCard(object sender, RoutedEventArgs e)
+        {
+            bool open = FolderStyleDetails.Visibility == Visibility.Collapsed;
+            _folderStyleAnim = DrawerAnimation.Toggle(FolderStyleDetails, open, _folderStyleAnim, FolderStyleChevron);
+        }
+
+        private async void FolderStyle_Checked(object sender, RoutedEventArgs e)
+        {
+            if (_loading || !(sender is RadioButton radio)
+                || radio.IsChecked != true || !int.TryParse(radio.Tag?.ToString(), out int style)) return;
+            style = FolderIconStylePolicy.Validate(style);
+            if (style == Engine.FolderIconStyle) return;
+
+            Engine.FolderIconStyle = style;
+            int saved = Engine.FolderIconStyle;
+            UpdateFolderStyleCards(saved);
+            if (saved != style) { Flash("文件夹样式保存失败，请检查设置文件是否可写。"); return; }
+            await RebuildFolderStyleIconsAsync(false);
+        }
+
+        private async Task RebuildFolderStyleIconsAsync(bool resetting)
+        {
+            using var request = new CancellationTokenSource();
+            var previous = _folderStyleRefresh;
+            _folderStyleRefresh = request;
+            previous?.Cancel();
+            if (previous == null) Flash("正在刷新已有文件夹标记…");
+            bool ok = false;
+            try
+            {
+                // 快速连点时，卡片立即高亮，不排队重绘每个中间样式。
+                await Task.Delay(80, request.Token);
+                ok = await Task.Run(() => Engine.RefreshFolderStyle(request.Token), request.Token);
+            }
+            catch (OperationCanceledException) when (request.IsCancellationRequested) { return; }
+            catch (Exception ex) { System.Diagnostics.Debug.WriteLine(ex); }
+            finally
+            {
+                if (_folderStyleRefresh == request) _folderStyleRefresh = null;
+            }
+            if (request.IsCancellationRequested) return;
+            Flash(ok ? (resetting ? "已恢复默认外观" : "已应用 " + FolderIconStylePolicy.Titles[Engine.FolderIconStyle] + " 文件夹样式")
+                : "样式已保存，部分标记未能刷新。可稍后在管理页重建图标。");
         }
 
         // ---- 设置项 ----
@@ -203,8 +297,9 @@ namespace FolderMarker.WinUI3.Pages
         }
 
         /// <summary>一键还原所有外观设置为默认值（主题 0 / 材质云母 / 其余开关按默认）。</summary>
-        private void ResetAppearance_Click(object sender, RoutedEventArgs e)
+        private async void ResetAppearance_Click(object sender, RoutedEventArgs e)
         {
+            int previousFolderStyle = Engine.FolderIconStyle;
             try
             {
                 _loading = true;   // 批量回填控件时不触发各 handler，只闪一条提示
@@ -213,6 +308,7 @@ namespace FolderMarker.WinUI3.Pages
                     Engine.SetSetting("Theme", 0);
                     Engine.SetSetting("PickerTheme", 0);
                     Engine.TrayIconStyle = 0;
+                    Engine.FolderIconStyle = FolderIconStylePolicy.Default;
                     Engine.MenuIconStyle = 0;
                     Engine.SetSetting("Material", 0);
                     Engine.SetSetting("SolidOpacity", 100);
@@ -227,6 +323,7 @@ namespace FolderMarker.WinUI3.Pages
                 PickerBox.SelectedIndex = 0;
                 TrayIconBox.SelectedIndex = 0;
                 MenuIconBox.SelectedIndex = 0;
+                UpdateFolderStyleCards(Engine.FolderIconStyle);
                 MaterialBox.SelectedIndex = Array.IndexOf(MaterialValues, 0);
                 SolidOpacitySlider.Value = 100;
                 SolidOpacityText.Text = "100%";
@@ -244,6 +341,16 @@ namespace FolderMarker.WinUI3.Pages
             finally
             {
                 _loading = false;
+            }
+            if (Engine.FolderIconStyle != FolderIconStylePolicy.Default)
+            {
+                Flash("文件夹样式未能恢复，请检查设置文件是否可写。");
+                return;
+            }
+            if (previousFolderStyle != FolderIconStylePolicy.Default)
+            {
+                await RebuildFolderStyleIconsAsync(true);
+                return;
             }
             Flash("已恢复默认外观");
         }

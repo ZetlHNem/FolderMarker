@@ -12,8 +12,10 @@ using FolderMarker.WinUI3.Services;
 internal static partial class Program
 {
     private static string TestRoot;
+    private static readonly object _refreshGate = new();
     private static int ShellCalls;
     private static Action<string, string> ShellAction;
+    private static Func<string, string, int, int> StyleShellAction;
     private static Action<string> AfterThumbnail;
     private static readonly string[] ValidColors = { "red", "orange", "yellow", "green", "blue", "purple", "gray" };
     private const string StateSection = "[FolderMarkerState]";
@@ -32,6 +34,13 @@ internal static partial class Program
     private static string Io(string p) => p;
     private static string Plain(string p) => p;
     private static string DataDirPath() => Path.Combine(TestRoot, "data");
+    private static int FolderIconStyle = FolderIconStylePolicy.Default;
+    private static string BundledIconDir() => Path.Combine(TestRoot, "bundled");
+    private static bool BuildFolderStyleIcon(int style, string name, string path)
+    {
+        File.WriteAllText(path, style + ":" + name);
+        return true;
+    }
     private static string LogDir() => DataDirPath();
     private static string CacheIconDir() => Path.Combine(DataDirPath(), "cache");
     private static string CustomIconDir() => Path.Combine(DataDirPath(), "custom");
@@ -45,6 +54,13 @@ internal static partial class Program
         return i >= 0 || IsCustomToken(c);
     }
     private static string FindFirstMediaFile(string f) => Directory.GetFiles(f, "*.png").FirstOrDefault();
+    private static List<string> FindFolderPreviewEntries(string f)
+    {
+        var files = Directory.GetFiles(f).Where(p => !Path.GetFileName(p).Equals("desktop.ini", StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => Path.GetFileName(p), StringComparer.OrdinalIgnoreCase).Take(2).ToList();
+        files.AddRange(Directory.GetDirectories(f).OrderBy(p => Path.GetFileName(p), StringComparer.OrdinalIgnoreCase).Take(1));
+        return files;
+    }
     private static string PrevColorPath(string f) => Path.Combine(DataDirPath(), "undo", PathHash(f) + ".prev");
     private static string ReadPrevColor(string f) => File.Exists(PrevColorPath(f)) ? File.ReadAllText(PrevColorPath(f)) : null;
     private static void NotifyPath(uint a, uint b, string f, IntPtr z) { }
@@ -62,6 +78,7 @@ internal static partial class Program
     private static int SHGetSetFolderCustomSettings(ref SHFOLDERCUSTOMSETTINGS fcs, string folder, uint flags)
     {
         ShellCalls++;
+        if (StyleShellAction != null) return StyleShellAction(folder, fcs.pszIconFile, fcs.iIconIndex);
         ShellAction?.Invoke(folder, fcs.pszIconFile);
         return unchecked((int)0x80004005);
     }
@@ -126,10 +143,73 @@ internal static partial class Program
     {
         TestRoot = Path.Combine(Path.GetTempPath(), "FM-IniSafety-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(CacheIconDir());
+        Directory.CreateDirectory(BundledIconDir());
+        foreach (string name in ValidColors)
+            File.WriteAllText(Path.Combine(BundledIconDir(), name + ".ico"), "bundled:" + name);
         Environment.SetEnvironmentVariable("FM_QUIET", "1");
         int passed = 0, failed = 0;
         var tests = new List<(string, Action)>
         {
+            ("style changes reuse native previews until folder contents change", CheckNativePreviewStyleSwitches),
+            ("style switches preserve shared references and isolate versioned Win10 artwork", () =>
+            {
+                string value = PlainIconValue("red");
+                foreach (int style in new[] { FolderIconStylePolicy.Win11, FolderIconStylePolicy.Win10,
+                    FolderIconStylePolicy.MacOS, FolderIconStylePolicy.Win11 })
+                {
+                    FolderIconStyle = style;
+                    Require(EnsureFolderStyleIcon("blue"), "style failed to activate");
+                    Require(PlainIconValue("red") == value, "shared desktop.ini path changed");
+                    foreach (string name in ValidColors)
+                        Require(File.ReadAllText(FolderStyleIconPath(name)) ==
+                            (style == FolderIconStylePolicy.Default ? "bundled:" : style + ":") + name, "wrong local style");
+                }
+            }),
+            ("old Win10 artwork and plain-state stamps are invalidated once", () =>
+            {
+                FolderIconStyle = FolderIconStylePolicy.Win10;
+                string oldAsset = Path.Combine(DataDirPath(), "icons", "folder-styles", "win10", "yellow.ico");
+                Directory.CreateDirectory(Path.GetDirectoryName(oldAsset));
+                File.WriteAllText(oldAsset, "legacy-horizontal");
+                Require(EnsureFolderStyleIcon("yellow"), "versioned Win10 style did not activate");
+                string upgraded = Path.Combine(DataDirPath(), "icons", "folder-styles", "win10-v" + FolderIconStylePolicy.Win10RenderVersion, "yellow.ico");
+                Require(File.ReadAllText(upgraded) == "0:yellow", "legacy horizontal source was reused");
+                Require(File.ReadAllText(Path.Combine(DataDirPath(), "icons", ".folder-style-active")) == "0@" + FolderIconStylePolicy.Win10RenderVersion,
+                    "active marker missed the render version");
+                string statePath = PlainStatePath(NewFolder("style-stamp"), "yellow");
+                WritePlainState(statePath, 123, "");
+                Require(ReadPlainState(statePath)[2] == "0@" + FolderIconStylePolicy.Win10RenderVersion, "plain-folder state missed the render version");
+                Require(!FolderIconStylePolicy.RequiresRenderRebuild(ReadPlainState(statePath)[2], FolderIconStylePolicy.Win10),
+                    "current Win10 plain-state stamp repeats the rebuild");
+                FolderIconStyle = FolderIconStylePolicy.Default;
+            }),
+            ("switching styles invalidates thumbnail signatures and restores legacy format", () =>
+            {
+                string f = NewFolder("style-signature");
+                File.WriteAllText(Path.Combine(f, "file.png"), "dummy");
+                File.WriteAllText(Path.Combine(f, "second.txt"), "second preview");
+                string child = Path.Combine(f, "inner");
+                Directory.CreateDirectory(child);
+                string old = ContentSignature(f);
+                Require(old.StartsWith("v2\t"), "legacy signature lost");
+                FolderIconStyle = FolderIconStylePolicy.Win10;
+                string classic = ComputeSignature(f, old);
+                Require(classic.StartsWith("v4\t0@" + FolderIconStylePolicy.Win10RenderVersion + "\t") && classic != old, "legacy thumbnail did not switch to Win10 render signature");
+                string legacyWin10 = "v3\t0\t" + old.Substring(3);
+                Require(ComputeSignature(f, legacyWin10) != legacyWin10, "old Win10 thumbnail signature was reused");
+                string secondPath = Path.Combine(f, "second.txt");
+                File.SetLastWriteTimeUtc(secondPath, DateTime.UtcNow.AddMinutes(-5));
+                string secondChanged = ComputeSignature(f, classic);
+                Require(secondChanged != classic, "a changed second preview file reused the thumbnail signature");
+                Directory.SetLastWriteTimeUtc(child, DateTime.UtcNow.AddMinutes(-7));
+                string folderChanged = ComputeSignature(f, secondChanged);
+                Require(folderChanged != secondChanged, "a changed child-folder preview reused the thumbnail signature");
+                FolderIconStyle = FolderIconStylePolicy.MacOS;
+                string mac = ComputeSignature(f, folderChanged);
+                Require(classic != old && mac != folderChanged && mac == ComputeSignature(f, mac), "stale style reused");
+                FolderIconStyle = FolderIconStylePolicy.Win11;
+                Require(ComputeSignature(f, mac) == old, "switching back did not restore the original signature");
+            }),
             ("locked downgrade reports failure and retains icon/signature", () =>
             {
                 string f = NewFolder("downgrade"), ini = Seed(f);
@@ -173,7 +253,7 @@ internal static partial class Program
             {
                 string f = NewFolder("downgrade-ok"), ini = Seed(f);
                 Require(DowngradeToPlain(f, ini, "red"), "successful downgrade failed");
-                Require(ReadIconResourceRaw(ini) == PlainIconValue("red"), "wrong reference");
+                Require(IconReferencePath(ReadIconResourceRaw(ini)) == IconReferencePath(PlainIconValue("red")), "wrong reference");
                 Require(File.ReadAllText(ini).Contains("InfoTip=keep this text"), "user key lost");
                 Require(LoadState(ini).Valid, "state lost during downgrade");
                 Require(!File.Exists(Path.Combine(CacheIconDir(), CacheIconName(f, "red"))), "old cache was not removed");
@@ -337,10 +417,11 @@ internal static partial class Program
         try
         {
             var selectedTests = args.Contains("--native-shell") ? EmbeddedIconNativeTests()
-                : MarkerSafetyTests().Concat(tests).Concat(CustomIconTests()).Concat(EmbeddedIconTests());
+                : MarkerSafetyTests().Concat(tests).Concat(CustomIconTests()).Concat(EmbeddedIconTests()).Concat(StyleRefreshTests());
             foreach (var test in selectedTests)
             {
-                ShellAction = null; AfterThumbnail = null;
+                ShellAction = null; StyleShellAction = null; AfterThumbnail = null;
+                FolderIconStyle = FolderIconStylePolicy.Default;
                 try { test.Item2(); passed++; Console.WriteLine("PASS " + test.Item1); }
                 catch (Exception ex) { failed++; Console.WriteLine("FAIL " + test.Item1 + ": " + ex.Message); }
             }
