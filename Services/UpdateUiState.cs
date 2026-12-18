@@ -11,7 +11,18 @@ namespace FolderMarker.WinUI3.Services
         /// <summary>0=空闲 1=检查中 2=下载中 3=已启动安装（即将退出）</summary>
         public static int Stage { get; private set; }
         public static int Progress { get; private set; }
+        public static string AvailableVersion { get; private set; } = "";
         public static event Action Changed;
+
+        private static void SetAvailableVersion(string version)
+        {
+            version ??= "";
+            if (string.Equals(AvailableVersion, version, StringComparison.OrdinalIgnoreCase)) return;
+            AvailableVersion = version;
+            Changed?.Invoke();
+        }
+
+        internal static void DismissAvailableVersion() => SetAvailableVersion("");
 
         private static void Set(int stage, int progress = 0)
         {
@@ -45,7 +56,9 @@ namespace FolderMarker.WinUI3.Services
                 Set(1);
                 // 检查在本进程完成，直接用本次结果。共享日志只用于安装进度和错误详情。
                 var info = await Task.Run(check);
+                // 保留上次已确认的新版本提示在短暂网络错误期间；一次成功检查会更新或清除它。
                 if (!info.Ok) return (UpdateResult.CheckFailed, info.Error);
+                SetAvailableVersion(info.HasUpdate ? info.Version : "");
                 if (!info.HasUpdate) return (UpdateResult.Current, "");
                 if (!await confirm(info.Version)) return (UpdateResult.Cancelled, "");
 

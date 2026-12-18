@@ -17,6 +17,7 @@
 
         <Grid.RowDefinitions>
             <RowDefinition Height="48" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -36,7 +37,36 @@
             </StackPanel>
         </Grid>
 
-        <muxc:NavigationView x:Name="Nav" Grid.Row="1"
+        <!-- 检测到新版时显示在标题栏与页面之间；使用固定浅绿对比度，深浅主题都易读。 -->
+        <Border x:Name="UpdateBanner" Grid.Row="1" Visibility="Collapsed" Height="42"
+                Background="#E9F5E9" BorderBrush="#C7E3C9" BorderThickness="0,0,0,1"
+                AutomationProperties.LiveSetting="Polite">
+            <Grid Padding="16,0,10,0" ColumnSpacing="10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE895;" FontSize="16" Foreground="#307A43"
+                          VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="UpdateBannerMessage" Grid.Column="1"
+                           Text="检测到新版本，建议更新" FontSize="13" Foreground="#285B33"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <Button Grid.Column="2" Content="立即更新" Click="UpdateBanner_Click"
+                        Padding="12,4" MinHeight="30" Background="Transparent"
+                        BorderThickness="0" Foreground="#216B37"
+                        AutomationProperties.Name="立即更新" />
+                <Button Grid.Column="3" Click="DismissUpdateBanner_Click"
+                        Padding="8,4" MinWidth="32" MinHeight="30" Background="Transparent"
+                        BorderThickness="0" Foreground="#426749"
+                        AutomationProperties.Name="关闭新版本提示" ToolTipService.ToolTip="关闭提示">
+                    <FontIcon Glyph="&#xE711;" FontSize="11" />
+                </Button>
+            </Grid>
+        </Border>
+
+        <muxc:NavigationView x:Name="Nav" Grid.Row="2"
                              PaneDisplayMode="Auto"
                              IsBackButtonVisible="Collapsed"
                              IsSettingsVisible="False"

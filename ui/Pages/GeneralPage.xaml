@@ -160,7 +160,7 @@
                             </Grid.ColumnDefinitions>
                             <StackPanel Spacing="2">
                                 <TextBlock Text="启动时自动检查更新" FontSize="14" />
-                                <TextBlock Text="从 GitHub 检查新版本，发现后询问是否更新" FontSize="12"
+                                <TextBlock Text="发现新版本时在窗口顶部提示，可直接开始更新" FontSize="12"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <ToggleSwitch x:Name="AutoUpdateSwitch" Grid.Column="1"

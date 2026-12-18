@@ -104,6 +104,7 @@ internal static partial class Program
     {
         CheckInstall();
         CheckVersions();
+        Check(UpdateUiState.AvailableVersion == "", "new version notice starts hidden");
         var states = new List<int>();
         UpdateUiState.Changed += () => states.Add(UpdateUiState.Stage);
         bool Idle() => UpdateUiState.Stage == 0 && UpdateUiState.Progress == 0 && !states.Contains(3);
@@ -118,13 +119,24 @@ internal static partial class Program
         foreach (string tag in new[] { "v3.0.8", "v3.0.9.0" })
         {
             check = await UpdateUiState.RunAsync(() => Release(tag), Install, StaleLog, Decline);
-            Check(check.Result == UpdateResult.Current && prompts == 0 && installs == 0 && Idle(), "stale log cannot prompt or install: " + tag);
+            Check(check.Result == UpdateResult.Current && prompts == 0 && installs == 0 && Idle()
+                && UpdateUiState.AvailableVersion == "", "older/equal release clears the notice: " + tag);
         }
         string offered = null;
         check = await UpdateUiState.RunAsync(Newer, Install, StaleLog, version => { offered = version; return Task.FromResult(false); });
-        Check(check.Result == UpdateResult.Cancelled && offered == "v3.0.10" && installs == 0 && Idle(), "prompt uses actual release and cancel does not install or exit");
+        Check(check.Result == UpdateResult.Cancelled && offered == "v3.0.10" && installs == 0 && Idle()
+            && UpdateUiState.AvailableVersion == "v3.0.10", "startup detection persists the new version notice without auto-install");
+        check = await UpdateUiState.RunAsync(() => { throw new IOException("offline"); }, Install, StaleLog, Decline);
+        Check(check.Result == UpdateResult.CheckFailed && UpdateUiState.AvailableVersion == "v3.0.10",
+            "temporary network failure preserves an already confirmed notice");
         check = await UpdateUiState.RunAsync(Newer, () => false, () => "download failed", Accept);
-        Check(check.Result == UpdateResult.InstallFailed && check.Detail == "download failed" && Idle() && states.Contains(2), "download failure does not exit or show installed");
+        Check(check.Result == UpdateResult.InstallFailed && check.Detail == "download failed" && Idle() && states.Contains(2)
+            && UpdateUiState.AvailableVersion == "v3.0.10", "failed install preserves the notice for retry");
+        UpdateUiState.DismissAvailableVersion();
+        Check(UpdateUiState.AvailableVersion == "", "closing the notice dismisses it");
+        check = await UpdateUiState.RunAsync(Newer, () => { installs++; return false; }, () => "download failed", Accept);
+        Check(check.Result == UpdateResult.InstallFailed && installs == 1 && UpdateUiState.AvailableVersion == "v3.0.10" && Idle(),
+            "explicit update action starts installation without losing its retry notice");
         check = await UpdateUiState.RunAsync(Newer, () => throw new IOException("simulated error"), StaleLog, Accept);
         Check(check.Result == UpdateResult.InstallFailed && check.Detail == "simulated error" && Idle(), "installer exception is recoverable");
         Check(UpdateUiState.ReadProgress("进度: 12%\n进度: 88%\n进度: 101%\n进度: ?") == 88, "last valid progress only");
@@ -134,8 +146,9 @@ internal static partial class Program
         Check(busy.Result == UpdateResult.Busy, "startup and manual checks cannot run concurrently");
         gate.SetResult(true);
         check = await pending;
-        Check(check.Result == UpdateResult.Started && installs == 1 && UpdateUiState.Stage == 3 && UpdateUiState.Progress == 100,
-            "only a confirmed installer launch reaches 100 percent");
+        Check(check.Result == UpdateResult.Started && installs == 2 && UpdateUiState.Stage == 3 && UpdateUiState.Progress == 100
+            && UpdateUiState.AvailableVersion == "v3.0.10",
+            "only an explicitly accepted installer launch reaches 100 percent");
         Console.WriteLine("RESULT: " + passed + " passed");
     }
 }

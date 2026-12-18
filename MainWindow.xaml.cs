@@ -32,7 +32,13 @@ namespace FolderMarker.WinUI3
                 _notifications = FindDescendantByTypeName(RootGrid, nameof(NotificationStack)) as NotificationStack;
                 _notifications?.SetShadowReceiver(ContentFrame);
             };
-            Closed += (s, e) => _notifications?.Deactivate();
+            UpdateUiState.Changed += SyncUpdateBanner;
+            Closed += (s, e) =>
+            {
+                UpdateUiState.Changed -= SyncUpdateBanner;
+                _notifications?.Deactivate();
+            };
+            SyncUpdateBanner();
 
             // 所有窗口的标题栏与任务切换图标共用应用图标。
             WindowIcon.Apply(this, AppIconImage);
@@ -170,7 +176,7 @@ namespace FolderMarker.WinUI3
             }
             Nav.SelectedItem = target ?? (NavigationViewItem)Nav.MenuItems[0];
 
-            // 启动检查可在「常规」关闭。检查失败静默，接受更新后的失败明确提示。
+            // 启动检查可在「常规」关闭。发现新版后在标题栏下方提示，不打断当前操作。
             if (Engine.GetSetting("AutoUpdate", 1) == 1) _ = CheckUpdateOnStartup();
         }
 
@@ -181,12 +187,15 @@ namespace FolderMarker.WinUI3
                 await CheckUpdateAsync(startup: true);
         }
 
-        internal async Task CheckUpdateAsync(bool startup = false)
+        internal async Task CheckUpdateAsync(bool startup = false, bool acceptUpdate = false)
         {
             if (!_managerVisible) return;
             async Task<bool> Confirm(string latest)
             {
                 if (App.CurrentMain != this || !_managerVisible || RootGrid.XamlRoot == null) return false;
+                // 启动检查只负责提示；点击横条是明确的更新操作，不再弹第二层确认框。
+                if (startup) return false;
+                if (acceptUpdate) return true;
                 var dlg = new ContentDialog
                 {
                     XamlRoot = RootGrid.XamlRoot,
@@ -229,6 +238,25 @@ namespace FolderMarker.WinUI3
             {
                 XamlRoot = RootGrid.XamlRoot, Title = title, Content = message, CloseButtonText = "知道了"
             });
+        }
+
+        private void SyncUpdateBanner()
+        {
+            string version = UpdateUiState.AvailableVersion;
+            bool available = !string.IsNullOrWhiteSpace(version);
+            UpdateBannerMessage.Text = available
+                ? $"检测到新版本 {version}，建议更新" : "";
+            UpdateBanner.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private async void UpdateBanner_Click(object sender, RoutedEventArgs e)
+        {
+            await CheckUpdateAsync(acceptUpdate: true);
+        }
+
+        private void DismissUpdateBanner_Click(object sender, RoutedEventArgs e)
+        {
+            UpdateUiState.DismissAvailableVersion();
         }
 
         private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
