@@ -164,8 +164,12 @@ internal static partial class Program
 
     // Never render folder contents or apply a color rule over a user-selected icon.
     // Complete embedded data is read-only on receiving PCs, including read-only shares.
-    private static bool RefreshImportedIcon(string folder, string name, string token)
+    private static bool RefreshImportedIcon(string folder, string name, string token) =>
+        RefreshImportedIcon(folder, name, token, out _);
+
+    private static bool RefreshImportedIcon(string folder, string name, string token, out bool valid)
     {
+        valid = false;
         try
         {
             string ini = Path.Combine(Io(folder), "desktop.ini");
@@ -200,6 +204,7 @@ internal static partial class Program
                 // overwrite an unknown future version or damaged shared payload.
                 try { BackfillEmbeddedIcon(folder, ini, token, lines, bytes); }
                 catch (Exception ex) { TryLog(ex); }
+                valid = true;
                 return repaired;
             }
         }

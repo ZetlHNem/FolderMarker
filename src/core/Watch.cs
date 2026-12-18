@@ -15,158 +15,116 @@ using WF = System.Windows.Forms;
 
 internal static partial class Program
 {
-    /// <summary>
-    /// 校验并按需重建一个文件夹的图标。三种情况都要处理：
-    ///   ① cache 图标：内容变了重画；媒体文件没了 → 降级成纯色
-    ///   ② 纯色图标：出现了图片/视频 → 升级成内容预览
-    ///   ③ 不是我们写的图标：不管
-    /// 换图之后要同时做两件事：通知 shell 重读，并把文件夹 mtime 挪几毫秒
-    /// 让「文件夹缩略图缓存」失效 —— 只覆盖 ico 文件内容时，已经缓存过的缩略图
-    /// 会继续显示旧画面（这就是「缓存里有新图标、窗口里没换」的根因）。
-    /// 合成失败时保留旧 ico，避免缓存缺失导致掉色。
-    /// </summary>
-    private static bool RefreshOne(string folder, bool force)
-    {
-        string ignored;
-        return RefreshOne(folder, force, out ignored);
-    }
+    private enum RefreshResult { Unchanged, Updated, Failed }
 
-    /// <summary>liveIcon 返回 ini 里当前引用的图标文件名，供缓存回收判断「还在用」</summary>
-    private static bool RefreshOne(string folder, bool force, out string liveIcon)
+    private static bool RefreshOne(string folder, bool force) =>
+        RefreshOne(folder, force, out _) == RefreshResult.Updated;
+
+    // liveIcon 返回本机仍在使用的文件名。未变化与失败必须分开，避免 CLI 和界面误报。
+    private static RefreshResult RefreshOne(string folder, bool force, out string liveIcon)
     {
         liveIcon = null;
         try
         {
             using (PathLock(Path.Combine(Io(folder), "desktop.ini")))
-            {
                 return RefreshOneLocked(folder, force, out liveIcon);
-            }
         }
-        catch (IOException ex) { TryLog(ex); return false; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            TryLog(ex);
+            return RefreshResult.Failed;
+        }
     }
 
-    private static bool RefreshOneLocked(string folder, bool force, out string liveIcon)
+    private static RefreshResult RefreshOneLocked(string folder, bool force, out string liveIcon)
     {
         liveIcon = null;
-
         string iniPath = Path.Combine(Io(folder), "desktop.ini");
-        if (!File.Exists(iniPath))
-        {
-            return false;
-        }
-
-        string iconName, color;
-        bool isCache;
-        if (!TryReadMarkedIcon(iniPath, out iconName, out color, out isCache))
-        {
-            return false;
-        }
-
+        if (File.Exists(iniPath + ".fm_tmp") || !TryReadMarkedIcon(iniPath, out string iconName, out string color, out bool isCache))
+            return RefreshResult.Failed;
         liveIcon = iconName;
-
         if (CustomIconImage.IsToken(color))
-            return RefreshImportedIcon(folder, iconName, color);
+        {
+            bool repaired = RefreshImportedIcon(folder, iconName, color, out bool valid);
+            return !valid ? RefreshResult.Failed : repaired ? RefreshResult.Updated : RefreshResult.Unchanged;
+        }
 
         int style = FolderIconStyle;
-        if (Array.IndexOf(ValidColors, color) >= 0 && !EnsureFolderStyleIcon(color))
-            return false;
-
-        // 切换被打断或素材版本升级时，也必须把新引用发布到已打开的小图标列表。
-        // 从共享盘首次读到的标记没有本地签名；只为它生成本机缓存，不强制重写 INI。
+        bool follow = force || GetSettingInt("AutoFollow", 1) != 0;
+        if (!IsCustomToken(color) && !EnsureFolderStyleIcon(color)) return RefreshResult.Failed;
         if (!isCache)
         {
             string[] plainState = ReadPlainState(PlainStatePath(folder, color));
-            string previousStamp = plainState != null && plainState.Length >= 3 ? plainState[2] : null;
-            bool styleChanged = FolderIconStylePolicy.RequiresRenderRebuild(previousStamp, style);
-            if (styleChanged && !string.IsNullOrEmpty(previousStamp))
-                return RefreshStyleMark(folder, iniPath, style, default, out liveIcon);
-            return TryUpgradePlain(folder, iniPath, color, force || styleChanged, out liveIcon);
+            string previous = plainState?.Length >= 3 ? plainState[2] : null;
+            bool styleChanged = FolderIconStylePolicy.RequiresRenderRebuild(previous, style);
+            if (styleChanged && !string.IsNullOrEmpty(previous) && !IsNetworkPath(folder))
+                return RefreshStyleMark(folder, iniPath, style, default, out liveIcon) ? RefreshResult.Updated : RefreshResult.Failed;
+            // 关闭自动跟随时，纯色和预览都保持不变。缺失的本机原图已经在上面补齐。
+            if (!follow) return RefreshResult.Unchanged;
+            bool updated = TryUpgradePlain(folder, iniPath, color, force || styleChanged, out liveIcon, out bool failed);
+            return failed ? RefreshResult.Failed : updated ? RefreshResult.Updated : RefreshResult.Unchanged;
         }
 
         string ico = Path.Combine(CacheIconDir(), iconName);
         string cachedSig = ReadCacheSig(ico);
+        bool missing = !IsUsableFolderIcon(ico);
+        bool styleMismatch = !string.IsNullOrEmpty(cachedSig) && !cachedSig.StartsWith(ContentSignaturePrefix(style), StringComparison.Ordinal);
+        if (!follow && !missing && !styleMismatch) return RefreshResult.Unchanged;
         string sig = ComputeSignature(folder, cachedSig);
-        if (string.IsNullOrEmpty(sig) || style != FolderIconStyle) return false;
-        bool missing = !File.Exists(Io(ico));
+        if (string.IsNullOrEmpty(sig) || style != FolderIconStyle) return RefreshResult.Failed;
         bool changed = !string.Equals(cachedSig, sig, StringComparison.Ordinal);
-        bool renderChanged = string.IsNullOrEmpty(cachedSig)
-            || !cachedSig.StartsWith(ContentSignaturePrefix(style), StringComparison.Ordinal);
+        if (!force && !missing && !changed) return RefreshResult.Unchanged;
 
-        if (!force && !missing && !changed)
+        // 共享盘、只读标记只更新 INI 已引用的本机文件。当前样式不显示预览、
+        // 但其他样式会显示时，同样保留独立缓存引用，避免两端反复升降级。
+        bool protectedReference = IsNetworkPath(folder) || (File.GetAttributes(iniPath) & FileAttributes.ReadOnly) != 0;
+        bool hasPreview = HasThumbnailContent(folder);
+        bool keepLocal = protectedReference || (!hasPreview && !IsCustomToken(color) && HasMacFolderContent(folder));
+        // 自定义色无预览也使用同一 ICO。强制重建时只需重画，不要反复改 INI 和时间。
+        if (!hasPreview && IsCustomToken(color) && !changed) keepLocal = true;
+        if (keepLocal || styleMismatch || (changed && (style == FolderIconStylePolicy.MacOS || IsCustomToken(color))))
         {
-            return false;
+            return RefreshStyleMark(folder, iniPath, style, default, out liveIcon, localOnly: keepLocal)
+                ? RefreshResult.Updated : RefreshResult.Failed;
         }
 
-        // 「内容变化自动跟随」可以关掉：这时只补缺失的缓存，内容变了不重画
-        // （省 CPU / 不想后台一直重画大文件夹时用）
-        if (!force && !missing && changed && !renderChanged && GetSettingInt("AutoFollow", 1) == 0)
+        if (!hasPreview)
         {
-            return false;
+            if (!DowngradeToPlain(folder, iniPath, color)) return RefreshResult.Failed;
+            liveIcon = color + ".ico";
+            return RefreshResult.Updated;
         }
 
-        // macOS 自定义色的空/非空共用同一个 ICO，纸边改变时也要换资源号。
-        if (changed && !string.IsNullOrEmpty(cachedSig) && (renderChanged || style == FolderIconStylePolicy.MacOS))
-            return RefreshStyleMark(folder, iniPath, style, default, out liveIcon);
-
-        if (!HasThumbnailContent(folder))
+        if (TryBuildThumbnailIcon(folder, color, ico) == null)
         {
-            // 媒体文件被删光了。以前这里直接 return，图标会永远停在旧照片上。
-            if (DowngradeToPlain(folder, iniPath, color))
-            {
-                liveIcon = IsCustomToken(color)
-                    ? CacheIconName(folder, color)
-                    : color + ".ico";
-                return true;
-            }
-            return false;
+            DebugLog("refresh skip: 合成失败，下轮重试 " + folder);
+            return RefreshResult.Failed;
         }
-
-        string built = TryBuildThumbnailIcon(folder, color, ico);
-        if (built == null)
-        {
-            if (missing)
-            {
-                // 缓存没了又画不出来（缺解码器 / 权限）：退回纯色，总比掉成默认黄图标好
-                if (DowngradeToPlain(folder, iniPath, color))
-                {
-                    liveIcon = IsCustomToken(color)
-                        ? CacheIconName(folder, color)
-                        : color + ".ico";
-                    return true;
-                }
-            }
-
-            DebugLog("refresh skip: 合成失败，保留旧图标 " + folder);
-            return false;
-        }
-
-        // 内容变了 / 缓存刚补回来：让缩略图和图标缓存一起失效，再把签名落到新状态。
-        // 只在「真正变了」的时候挪时间 —— 开机强制重画（内容没变）不该改所有文件夹的 mtime。
         NotifyFolder(folder);
-
         if (changed || missing)
         {
             NudgeWriteTime(folder, 1 + ValidColorIndex(color));
             sig = ContentSignature(folder);
         }
-
-        WriteCacheSig(ico, sig);
-        DebugLog("refresh ok: " +
-            (force ? "开机强制重画" : (missing ? "缓存重建" : "内容变化重画")) +
-            " -> " + iconName);
-        return true;
+        if (style != FolderIconStyle || !WriteCacheSig(ico, sig)) return RefreshResult.Failed;
+        DebugLog("refresh ok: " + (force ? "强制重画" : (missing ? "缓存重建" : "内容变化重画")) + " -> " + iconName);
+        return RefreshResult.Updated;
     }
 
     // 托盘手动巡检和后台巡检共用扫描状态；不能并发回收尚在生成的缓存。
     private static readonly object _refreshGate = new();
 
-    private static int RefreshAll(string root, bool force, CancellationToken stop = default)
+    private static int RefreshAll(string root, bool force, CancellationToken stop = default) =>
+        RefreshAll(root, force, out _, stop);
+
+    private static int RefreshAll(string root, bool force, out int failures, CancellationToken stop = default)
     {
-        lock (_refreshGate) return RefreshCore(root, force, stop);
+        lock (_refreshGate) return RefreshCore(root, force, stop, out failures);
     }
 
-    private static int RefreshCore(string root, bool force, CancellationToken stop)
+    private static int RefreshCore(string root, bool force, CancellationToken stop, out int skipped)
     {
+        skipped = 0;
         if (stop.IsCancellationRequested) return 0;
         // 守护进程巡检是恢复 .fm_tmp 的主要时机（Main 里那次的清单可能不含共享盘新标记）
         try { RecoverParkedIni(stop); } catch { }
@@ -212,7 +170,7 @@ internal static partial class Program
                 foreach (string r in roots)
                 {
                     if (stop.IsCancellationRequested) return 0;
-                    if (!TryScanMarkedFolders(r, out var found, stop)) continue;
+                    if (!TryScanMarkedFolders(r, out var found, stop)) { skipped++; continue; }
                     foreach (string f in found)
                     {
                         if (stop.IsCancellationRequested) return 0;
@@ -243,7 +201,6 @@ internal static partial class Program
         }
 
         int n = 0;
-        int skipped = 0;
         Dictionary<string, bool> live = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         List<string> ghosts = new List<string>();
         Dictionary<string, bool> reach = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
@@ -270,6 +227,7 @@ internal static partial class Program
                             if (!same)
                             {
                                 if (ApplyAutomaticColor(f, hit.Color)) DebugLog("rule: " + hit.Raw + " -> " + f);
+                                else skipped++;
                             }
                         }
                     }
@@ -345,9 +303,14 @@ internal static partial class Program
                 string liveIcon;
                 // A busy/unreadable refresh must not make the current icon orphaned.
                 if (!string.IsNullOrEmpty(iconName)) { live[iconName] = true; }
-                if (RefreshOne(f, force, out liveIcon)) { n++; }
-                if (!string.IsNullOrEmpty(liveIcon)) { live[liveIcon] = true; }
-                else { skipped++; }
+                var result = RefreshOne(f, force, out liveIcon);
+                if (result == RefreshResult.Updated) n++;
+                if (!string.IsNullOrEmpty(liveIcon)) live[liveIcon] = true;
+                if (result == RefreshResult.Failed)
+                {
+                    skipped++;
+                    DebugLog("refresh failed: 无法更新标记，保留缓存并稍后重试 " + f);
+                }
 
                 // 复制检测：同级目录里如果有「别的路径」的标记，按策略还原
                 if (autoCleanCopies) TryRevertForeignCopies(f);
@@ -386,7 +349,7 @@ internal static partial class Program
 
         if (skipped > 0)
         {
-            DebugLog("refresh: 跳过 " + skipped.ToString() + " 个（共享盘不可达）");
+            DebugLog("refresh: 失败或跳过 " + skipped + " 项，已更新 " + n + " 项。");
         }
 
         // 有文件夹这轮没读到（共享盘离线），它的缓存不在 live 里。
@@ -821,9 +784,8 @@ internal static partial class Program
                 ? DateTime.UtcNow.AddSeconds(30)
                 : DateTime.UtcNow.AddMinutes(5);
 
-            // 开机先强制全量重画一次 —— 相当于「重启后重新获取」，
-            // 之后即使缓存被清、内容被改，也不会出现旧预览或缺图。
-            try { RefreshAll(null, true, stop); }
+            // 关闭自动跟随时，开机仅修补缺损的缓存。显式手动重建仍可强制刷新。
+            try { RefreshAll(null, GetSettingInt("AutoFollow", 1) != 0, stop); }
             catch (Exception ex) { DebugLog("watch 开机全量刷新失败: " + ex.Message); }
             if (stop.IsCancellationRequested) return 0;
             try { RebuildWatchers(ReadMarkedNormalized(), stop); }

@@ -210,8 +210,8 @@ internal static partial class Program
                 root = args[2];
             }
         }
-        RefreshAll(root, force);
-        return 0;
+        RefreshAll(root, force, out int failures);
+        return failures == 0 ? 0 : 6;
     }
 
     /// <summary>demark：递归清理一个目录下「从别处复制/移动过来」的标记</summary>

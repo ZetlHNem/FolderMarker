@@ -159,13 +159,6 @@ internal static partial class Program
         return DataDir();
     }
 
-    private static string DataDirPath()
-    {
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "FolderMarker");
-    }
-
     private static string DataDir()
     {
         string dir = DataDirPath();

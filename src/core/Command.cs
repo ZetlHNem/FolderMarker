@@ -143,6 +143,15 @@ internal static partial class Program
                         }
                     }
                     if (isCustom && !renderedContent) BuildPlainCustomIco(iconPath, cHue, cSat);
+                    // 新共享标记从一开始就分配独立文件名，即使当前电脑只显示纯色，
+                    // 另一台电脑也能在本地显示纸边或缩略图而不需要改写共享标记。
+                    if (!isCustom && !renderedContent && IsNetworkPath(folder))
+                    {
+                        cacheIconName = CacheIconName(folder, color);
+                        cacheIcoPath = Path.Combine(CacheIconDir(), cacheIconName);
+                        StoreImportedFile(cacheIcoPath, File.ReadAllBytes(Io(iconPath)));
+                        iconPath = cacheIcoPath;
+                    }
 
                     string icoName = Path.GetFileName(iconPath);
                     System.Diagnostics.Stopwatch swStep = System.Diagnostics.Stopwatch.StartNew();

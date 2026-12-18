@@ -15,6 +15,33 @@ using FolderMarker.WinUI3.Services;
 
 internal static partial class Program
 {
+    // 校验过的本机 ICO 只在大小或时间戳变化时重新解码，避免巡检重复加载全部图层。
+    private static readonly Dictionary<string, (long Size, long Ticks)> CheckedIcons = new(StringComparer.OrdinalIgnoreCase);
+    private static bool IsUsableFolderIcon(string path)
+    {
+        try
+        {
+            var file = new FileInfo(Io(path));
+            if (!file.Exists || file.Length < 22 || file.Length > CustomIconImage.MaxBytes) return false;
+            var stamp = (file.Length, file.LastWriteTimeUtc.Ticks);
+            lock (CheckedIcons)
+                if (CheckedIcons.TryGetValue(path, out var previous) && previous == stamp) return true;
+            using var input = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            if (input.Length != file.Length) return false;
+            byte[] bytes = new byte[(int)input.Length];
+            input.ReadExactly(bytes);
+            CustomIconImage.ValidateIcon(bytes);
+            lock (CheckedIcons)
+            {
+                if (CheckedIcons.Count >= 1024) CheckedIcons.Clear();
+                CheckedIcons[path] = stamp;
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or ArgumentException or ExternalException or OverflowException) { return false; }
+    }
+
     private static bool BuildFolderStyleIcon(int style, string color, string outPath, bool hasContents = false)
     {
         double hue, sat;
@@ -340,6 +367,34 @@ internal static partial class Program
         catch (IOException ex) { TryLog(ex); return null; }
     }
 
+    // 共享盘或只读标记不能通过临时移走 desktop.ini 获取预览。只取媒体文件的
+    // Shell 缩略图，在内存中用当前系统的前后两层合成，沿用原来的换色流程。
+    private static Bitmap ComposeMediaPreview(string folder)
+    {
+        string media = FindFirstMediaFile(folder);
+        if (media == null) return null;
+        using Bitmap image = GrabShellThumbnail(media, 256);
+        if (image == null) return null;
+        string library = Path.Combine(Environment.SystemDirectory, "imageres.dll");
+        using Bitmap back = ExtractIconBitmap(library, _shellBackIdx, 256);
+        using Bitmap front = ExtractIconBitmap(library, _shellFrontIdx, 256);
+        if (back == null || front == null) return null;
+        var result = FolderStyleRenderer.NewCanvas(256);
+        try
+        {
+            using var graphics = Graphics.FromImage(result);
+            FolderStyleRenderer.Configure(graphics);
+            graphics.DrawImageUnscaled(back, 0, 0);
+            double scale = Math.Min(196d / image.Width, 150d / image.Height);
+            int width = Math.Max(1, (int)(image.Width * scale));
+            int height = Math.Max(1, (int)(image.Height * scale));
+            graphics.DrawImage(image, (256 - width) / 2, 46, width, height);
+            graphics.DrawImageUnscaled(front, 0, 0);
+            return result;
+        }
+        catch { result.Dispose(); throw; }
+    }
+
     private static Bitmap GrabNativeSandwichLocked(string folder)
     {
         string ini = Path.Combine(Io(folder), "desktop.ini");
@@ -368,6 +423,8 @@ internal static partial class Program
             {
                 // A second copy is recovery data, never scratch space.
                 if (File.Exists(parked)) { return null; }
+                if (IsNetworkPath(folder) || File.GetAttributes(ini).HasFlag(FileAttributes.ReadOnly))
+                    return ComposeMediaPreview(folder);
                 File.Move(ini, parked);
                 moved = true;
                 NotifyPath(SHCNE_UPDATEDIR, SHCNF_PATHW_FLUSH, folder, IntPtr.Zero);

@@ -180,10 +180,11 @@ internal static partial class Program
         return icoPath + ".sig";
     }
 
-    private static void WriteCacheSig(string icoPath, string sig)
+    private static bool WriteCacheSig(string icoPath, string sig)
     {
-        try { File.WriteAllText(Io(SigPath(icoPath)), sig ?? "", Encoding.UTF8); }
-        catch { }
+        if (string.IsNullOrEmpty(sig)) return false;
+        try { File.WriteAllText(Io(SigPath(icoPath)), sig, Encoding.UTF8); return true; }
+        catch (Exception ex) { TryLog(ex); return false; }
     }
 
     private static string ReadCacheSig(string icoPath)
@@ -354,46 +355,13 @@ internal static partial class Program
 
     private static bool DowngradeToPlainLocked(string folder, string iniPath, string color)
     {
-        bool custom = IsCustomToken(color);
-        if (!custom && !EnsureFolderStyleIcon(color)) return false;
-        // 自定义色的纯色 ico 也在 cache（<hash>-c<hex>.ico），ini 继续指它；
-        // 不能走 DeleteCacheIcons（会把自己删掉），重建纯色版本并补签名即可。
-        if (!SetIconValue(iniPath, custom
-                ? CacheIconValue(CacheIconName(folder, color))
-                : PlainIconValue(color), refreshIndex: true))
-        {
-            return false;
-        }
-
-        if (!custom)
-        {
-            DeleteCacheIcons(folder);           // 连同 .sig / .lm 一起清掉
-        }
-        else
-        {
-            try
-            {
-                int ci; double hue, sat;
-                ResolveColor(color, out ci, out hue, out sat);
-                string p = Path.Combine(CacheIconDir(), CacheIconName(folder, color));
-                BuildPlainCustomIco(p, hue, sat);
-            }
-            catch { }
-        }
+        // 自定义色始终沿用当前缓存文件名，交给本地重绘或带回滚的样式提交处理。
+        if (IsCustomToken(color) || IsNetworkPath(folder) || !EnsureFolderStyleIcon(color)) return false;
+        if (!SetIconValue(iniPath, PlainIconValue(color), refreshIndex: true)) return false;
+        DeleteCacheIcons(folder);
         NotifyFolder(folder);
         NudgeWriteTime(folder, 1 + ValidColorIndex(color));
-
-        // 签名必须在挪完时间之后写。写早了记录的是旧 mtime，下一轮必然判定
-        // 「内容变了」→ 又降级、又挪时间，mtime 每轮 +2~4 秒，一天能跑进未来几十分钟。
-        if (custom)
-        {
-            try
-            {
-                string p = Path.Combine(CacheIconDir(), CacheIconName(folder, color));
-                WriteCacheSig(p, ContentSignature(folder));
-            }
-            catch { }
-        }
+        WritePlainState(PlainStatePath(folder, color), FolderTicks(folder), "");
         DebugLog("refresh downgrade: 没有可用的内容缩略图，改回纯色 " + color + " " + folder);
         return true;
     }
@@ -408,23 +376,29 @@ internal static partial class Program
     /// <summary>
     /// 纯色标记发现文件夹里出现了图片/视频 → 升级成带内容预览的图标。
     /// 只在「文件夹 mtime 变了」时才去枚举文件，平时一轮巡检只有一次 stat 的开销。
-    /// 合成失败会记住这次的签名，同样内容不会反复重试。
+    /// 写入失败不记成功签名，解锁后可以在下轮重试。
     /// </summary>
     private static bool TryUpgradePlain(string folder, string iniPath, string color,
-        bool force, out string liveIcon)
+        bool force, out string liveIcon) => TryUpgradePlain(folder, iniPath, color, force, out liveIcon, out _);
+
+    private static bool TryUpgradePlain(string folder, string iniPath, string color,
+        bool force, out string liveIcon, out bool failed)
     {
+        failed = false;
         liveIcon = color + ".ico";
 
         long ticks = FolderTicks(folder);
         if (ticks == 0)
         {
+            failed = true;
             return false;   // 文件夹当前不可访问
         }
 
         string statePath = PlainStatePath(folder, color);
         string[] state = ReadPlainState(statePath);
 
-        if (!force && state != null && state.Length > 0 &&
+        // 旧版可能把合成失败也记为已处理。第二行非空时必须允许重试。
+        if (!force && state != null && state.Length > 0 && (state.Length == 1 || string.IsNullOrEmpty(state[1])) &&
             string.Equals(state[0].Trim(), ticks.ToString(), StringComparison.Ordinal))
         {
             return false;   // 文件夹没动过，不可能突然出现媒体文件
@@ -438,16 +412,10 @@ internal static partial class Program
 
         // Finder 的小帧也会随第一份内容出现纸边。仅写 INI 并通知目录不足以
         // 让已打开的视图立即重读，和最后一份内容删除时共用 Shell 提交流程。
-        if (FolderIconStyle == FolderIconStylePolicy.MacOS)
-            return RefreshStyleMark(folder, iniPath, FolderIconStylePolicy.MacOS, default, out liveIcon);
-
-        string sig = ContentSignature(folder);
-
-        if (!force && state != null && state.Length > 1 &&
-            string.Equals(state[1].Trim(), sig, StringComparison.Ordinal))
+        if (FolderIconStyle == FolderIconStylePolicy.MacOS && !IsNetworkPath(folder))
         {
-            WritePlainState(statePath, ticks, sig);   // 这个内容上次就没合成出来，别反复试
-            return false;
+            failed = !RefreshStyleMark(folder, iniPath, FolderIconStylePolicy.MacOS, default, out liveIcon);
+            return !failed;
         }
 
         string name = CacheIconName(folder, color);
@@ -455,21 +423,22 @@ internal static partial class Program
 
         if (TryBuildThumbnailIcon(folder, color, ico) == null)
         {
-            WritePlainState(statePath, ticks, sig);
+            failed = true;
             DebugLog("refresh skip: 纯色升级失败（无可用缩略图） " + folder);
             return false;
         }
 
         if (!SetIconValue(iniPath, CacheIconValue(name), refreshIndex: true))
         {
+            failed = true;
             return false;
         }
 
         // 换成新图标之后同样要让「文件夹缩略图缓存」失效，否则窗口里还是旧样子。
         // 顺序：先通知（触发重绘），再挪时间（作废缓存）。
         NotifyFolder(folder);
-        NudgeWriteTime(folder, 1 + ValidColorIndex(color));
-        WriteCacheSig(ico, ContentSignature(folder));
+        if (!IsNetworkPath(folder)) NudgeWriteTime(folder, 1 + ValidColorIndex(color));
+        failed = !WriteCacheSig(ico, ContentSignature(folder));
 
         try { File.Delete(Io(statePath)); }
         catch { }

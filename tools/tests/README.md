@@ -1,5 +1,13 @@
 # 隔离回归测试
 
+### 文件夹刷新与缓存恢复
+
+```powershell
+& .\tools\dotnet\dotnet.exe run --project .\tools\tests\RefreshSafety -c Release --no-launch-profile
+```
+
+`RefreshSafety` 使用实际巡检、ICO 渲染和 Windows Shell 调用。两个临时用户目录访问同一个临时文件夹，测试共享盘引用、写入失败后重试、重建退出码、修改时间、图标损坏、只读标记和关闭自动跟随。共享盘路径判定由测试替代，未接入真实 SMB 服务。
+
 ### 更新、安装与回滚
 
 ```powershell

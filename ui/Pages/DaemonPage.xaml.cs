@@ -98,7 +98,7 @@ namespace FolderMarker.WinUI3.Pages
             if (btn != null) { btn.IsEnabled = true; btn.Content = "立即巡检"; }
 
             await ShowDialog(ok ? "巡检完成" : "巡检失败",
-                ok ? "缺失或内容变化的图标已补齐。" : "引擎返回失败，可以到「日志」页查看 refresh.log。");
+                ok ? "缺失或内容变化的图标已补齐。" : "有标记未能刷新。请检查共享盘连接和文件占用，稍后重试。详情见「日志」页的 refresh.log。");
             RefreshStatus();
         }
 

@@ -36,6 +36,8 @@ internal static partial class Program
     private static string DataDirPath() => Path.Combine(TestRoot, "data");
     private static int FolderIconStyle = FolderIconStylePolicy.Default;
     private static string BundledIconDir() => Path.Combine(TestRoot, "bundled");
+    // These fixtures use text in place of ICO frames. RefreshSafety covers the real decoder.
+    private static bool IsUsableFolderIcon(string path) => File.Exists(path) && new FileInfo(path).Length > 0;
     private static bool BuildFolderStyleIcon(int style, string name, string path)
     {
         File.WriteAllText(path, style + ":" + name);

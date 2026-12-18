@@ -15,7 +15,7 @@ internal static partial class Program
         try
         {
             // 常规巡检仅检查本机标志文件，生成和切换时才获取跨进程锁。
-            bool Ready(int style) => File.Exists(Io(FolderStyleIconPath(color)))
+            bool Ready(int style) => IsUsableFolderIcon(FolderStyleIconPath(color))
                 && File.Exists(Io(active)) && File.ReadAllText(Io(active)).Trim() == FolderIconStylePolicy.CacheStamp(style);
             if (Ready(FolderIconStyle)) return true;
             using (PathLock(active))
@@ -29,13 +29,13 @@ internal static partial class Program
                 foreach (string name in ValidColors)
                 {
                     string source = Path.Combine(sourceDir, name + ".ico");
-                    if (File.Exists(Io(source))) continue;
+                    if (IsUsableFolderIcon(source)) continue;
                     if (style == FolderIconStylePolicy.Default) return false;
                     Directory.CreateDirectory(Io(sourceDir));
                     string temp = source + ".new";
                     try
                     {
-                        if (!BuildFolderStyleIcon(style, name, temp)) return false;
+                        if (!BuildFolderStyleIcon(style, name, temp) || !IsUsableFolderIcon(temp)) return false;
                         File.Move(Io(temp), Io(source), true);
                     }
                     finally { if (File.Exists(Io(temp))) File.Delete(Io(temp)); }

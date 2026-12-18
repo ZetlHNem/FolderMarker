@@ -99,7 +99,7 @@ namespace FolderMarker.WinUI3.Pages
             RebuildBtn.IsEnabled = true;
             Reload();
             await ShowDialog(ok ? "已重建图标缓存" : "重建失败",
-                ok ? "全部标记已按当前内容重画。" : "引擎返回失败，可以到「日志」页查看 refresh.log。");
+                ok ? "全部标记已按当前内容重画。" : "有标记未能刷新。请检查共享盘连接和文件占用，稍后重试。详情见「日志」页的 refresh.log。");
         }
 
         private static void OpenPath(string path)

@@ -698,7 +698,7 @@ namespace FolderMarker.WinUI3.Pages
             {
                 XamlRoot = this.XamlRoot,
                 Title = ok ? "重画完成" : "重画失败",
-                Content = ok ? "全部标记已按当前内容更新。" : "引擎返回失败，可以到「日志」页查看 refresh.log。",
+                Content = ok ? "全部标记已按当前内容更新。" : "有标记未能刷新。请检查共享盘连接和文件占用，稍后重试。详情见「日志」页的 refresh.log。",
                 CloseButtonText = "知道了"
             };
             await Dialogs.ShowAsync(done);

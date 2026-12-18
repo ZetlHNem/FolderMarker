@@ -61,7 +61,7 @@ internal static partial class Program
     private static bool RefreshStyleMark(string folder, string ini, int style, CancellationToken stop) =>
         RefreshStyleMark(folder, ini, style, stop, out _);
 
-    private static bool RefreshStyleMark(string folder, string ini, int style, CancellationToken stop, out string liveIcon)
+    private static bool RefreshStyleMark(string folder, string ini, int style, CancellationToken stop, out string liveIcon, bool localOnly = false)
     {
         liveIcon = null;
         if (stop.IsCancellationRequested || File.Exists(ini + ".fm_tmp") || !TryReadIni(ini, out var original)) return false;
@@ -70,10 +70,19 @@ internal static partial class Program
             || CustomIconImage.IsToken(color)) return true;
         liveIcon = name;
 
+        // 多台电脑可以对同一份共享标记选不同样式。只替换本机的图标，不碰
+        // 共享 INI、资源号、目录属性和时间。旧的纯色引用在首次出现预览时单向升级。
+        localOnly |= IsNetworkPath(folder);
+        if (localOnly && !cached)
+        {
+            if (!EnsureFolderStyleIcon(color)) return false;
+            NotifyFolder(folder);
+            return true;
+        }
         FolderState before = FolderState.Capture(folder);
         if (!before.Valid) return false;
         FileAttributes iniAttributes = File.GetAttributes(ini);
-        if ((iniAttributes & FileAttributes.ReadOnly) != 0) return false;
+        if (!localOnly && (iniAttributes & FileAttributes.ReadOnly) != 0) return false;
         // 仅本机暂存。渲染很慢时，已经取消的请求不能先改掉 Explorer 正在用的图标。
         if (!cached) name = CacheIconName(folder, color);
         string local = Path.Combine(CacheIconDir(), name);
@@ -82,7 +91,7 @@ internal static partial class Program
         bool useCache = false;
         bool applied = false;
         bool hasContents = false;
-        string failedPreview = "";
+        bool failedPreview = false;
         try
         {
             hasContents = HasThumbnailContent(folder);
@@ -93,13 +102,20 @@ internal static partial class Program
                 {
                     // 不能为未更新的旧 ICO 写新签名、提示成功或删除旧预览。
                     if (cached || style == FolderIconStylePolicy.MacOS) return false;
-                    failedPreview = ContentSignature(folder);
+                    failedPreview = true;
                 }
             }
             if (!useCache && IsCustomToken(color))
             {
                 if (!ResolveColor(color, out _, out double hue, out double sat)) return false;
                 BuildPlainCustomIco(pending, hue, sat);
+                useCache = true;
+            }
+            if (!useCache && localOnly)
+            {
+                if (!EnsureFolderStyleIcon(color)) return false;
+                Directory.CreateDirectory(Io(CacheIconDir()));
+                File.Copy(Io(FolderStyleIconPath(color)), Io(pending));
                 useCache = true;
             }
             if (stop.IsCancellationRequested || style != FolderIconStyle) return false;
@@ -115,7 +131,7 @@ internal static partial class Program
                 else File.Move(Io(pending), Io(local));
             }
             else if (!File.Exists(Io(FolderStyleIconPath(color)))) return false;
-            applied = ApplyStyleReference(folder, ini, original, portable, index);
+            applied = localOnly || ApplyStyleReference(folder, ini, original, portable, index);
         }
         finally
         {
@@ -129,20 +145,24 @@ internal static partial class Program
                 }
             }
             catch (Exception ex) { TryLog(ex); }
-            // Shell 会附加 ReadOnly；抓取预览和改写 INI 都可能触碰目录时间。
-            try { File.SetAttributes(ini, iniAttributes); } catch { }
-            try { File.SetAttributes(Io(folder), before.Attributes); } catch { }
-            try { Directory.SetLastAccessTimeUtc(Io(folder), before.AccessUtc); } catch { }
-            try { Directory.SetLastWriteTimeUtc(Io(folder), before.WriteUtc); } catch { }
+            if (!localOnly)
+            {
+                // Shell 会附加 ReadOnly；抓取预览和改写 INI 都可能触碰目录时间。
+                try { File.SetAttributes(ini, iniAttributes); } catch { }
+                try { File.SetAttributes(Io(folder), before.Attributes); } catch { }
+                try { Directory.SetLastAccessTimeUtc(Io(folder), before.AccessUtc); } catch { }
+                try { Directory.SetLastWriteTimeUtc(Io(folder), before.WriteUtc); } catch { }
+            }
         }
         if (!applied) return false;
         liveIcon = useCache ? name : color + ".ico";
         NotifyFolder(folder);
         if (stop.IsCancellationRequested || style != FolderIconStyle) return false;
-        if (useCache) WriteCacheSig(local, style == FolderIconStylePolicy.MacOS
+        if (useCache) return WriteCacheSig(local, style == FolderIconStylePolicy.MacOS
             ? MacContentSignature(hasContents) : ContentSignature(folder));
-        else WritePlainState(PlainStatePath(folder, color), FolderTicks(folder), failedPreview);
-        return true;
+        // 保留当前纯色显示，下一轮仍需重试未生成的预览。
+        WritePlainState(PlainStatePath(folder, color), FolderTicks(folder), failedPreview ? "retry" : "");
+        return !failedPreview;
     }
 
     private static bool ApplyStyleReference(string folder, string ini, List<string> original, string portable, int index)
