@@ -10,7 +10,7 @@
     xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
     IgnorableNamespaces="uap uap10 desktop4 desktop5 com rescap">
 
-  <!-- 1.0.0.45：更新随包提供的 FolderMarker.exe 至 3.2.2。 -->
+  <!-- 1.0.0.48：恢复自定义图标在菜单前部的位置，同时保留添加备注位于清除标记之前。 -->
   <!-- 1.0.0.43：修复 Win11 24H2/26H2 上新版右键菜单不出现。
          根因是证书只导入 CurrentUser\Root，AppX 部署服务（SYSTEM 上下文）不查用户存储，
          AllowUnsigned 不可用时回退签名注册会撞 0x800B0109。
@@ -63,7 +63,7 @@
        版本必须递增，RegisterMenu.ps1 靠版本号判断要不要重新注册。 -->
   <Identity Name="FolderMarkerShell"
             Publisher="CN=FolderMarker"
-            Version="1.0.0.45"
+            Version="1.0.0.48"
             ProcessorArchitecture="x64" />
 
   <Properties>
@@ -114,6 +114,13 @@
               <com:Class Id="6F1D3A26-8C7E-4B1A-9E25-3D5C8A0F7B43"
                         Path="FolderMarker.Shell.dll"
                         ThreadingModel="STA" />
+              <com:Class Id="6F1D3A2A-8C7E-4B1A-9E25-3D5C8A0F7B47" Path="FolderMarker.Shell.dll" ThreadingModel="STA" />
+              <!-- IQueryInfo + IPersistFile：文件夹悬停备注提示。实际的
+                   Directory/Folder shellex 关联由安装器按用户写入，便于
+                   在卸载时精确清理且不需要管理员权限。 -->
+              <com:Class Id="6F1D3A2B-8C7E-4B1A-9E25-3D5C8A0F7B48"
+                        Path="FolderMarker.Shell.dll"
+                        ThreadingModel="STA" />
               <com:Class Id="6F1D3A27-8C7E-4B1A-9E25-3D5C8A0F7B44"
                         Path="FolderMarker.Shell.dll"
                         ThreadingModel="STA" />
@@ -127,12 +134,13 @@
             <desktop5:ItemType Type="Directory">
               <!-- Id 用数字前缀固定顺序：Explorer 按 Verb Id 字母序排列
                    flyout 里的命令，直接写 Color/Clear/Manage 会排成 Clear/Color/Manage。
-                   4 个 Verb → Explorer 自动生成「文件夹标记」应用 flyout（第二层），
+                   5 个 Verb → Explorer 自动生成「文件夹标记」应用 flyout（第二层），
                    颜色再展开成 7 色、自定义颜色和恢复上次颜色（第三层）。 -->
               <desktop5:Verb Id="FM01Color"  Clsid="6F1D3A24-8C7E-4B1A-9E25-3D5C8A0F7B41" />
-              <desktop5:Verb Id="FM01Icon"   Clsid="6F1D3A28-8C7E-4B1A-9E25-3D5C8A0F7B45" />
-              <desktop5:Verb Id="FM02Clear"  Clsid="6F1D3A26-8C7E-4B1A-9E25-3D5C8A0F7B43" />
-              <desktop5:Verb Id="FM03Manage" Clsid="6F1D3A27-8C7E-4B1A-9E25-3D5C8A0F7B44" />
+              <desktop5:Verb Id="FM02Icon"   Clsid="6F1D3A28-8C7E-4B1A-9E25-3D5C8A0F7B45" />
+              <desktop5:Verb Id="FM03Note"   Clsid="6F1D3A2A-8C7E-4B1A-9E25-3D5C8A0F7B47" />
+              <desktop5:Verb Id="FM04Clear"  Clsid="6F1D3A26-8C7E-4B1A-9E25-3D5C8A0F7B43" />
+              <desktop5:Verb Id="FM05Manage" Clsid="6F1D3A27-8C7E-4B1A-9E25-3D5C8A0F7B44" />
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>

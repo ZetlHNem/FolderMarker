@@ -48,11 +48,12 @@ internal static class Program
         Test("color mapping uses original parent and detailed item colors", () =>
         {
             var entries = MenuIconRegistry.Entries(icons, 0, _ => true);
-            Require(entries.Count == 14, "missing menu items");
+            Require(entries.Count == 15, "missing menu items");
             Require(entries[@"shell\1_icon"] == Path.Combine(icons, "custom.ico"), "wrong custom icon action");
             Require(entries[""] == Path.Combine(icons, "menu.ico"), "wrong parent");
             Require(entries[@"shell\1_colors"] == Path.Combine(icons, "submenu", "palette-color-light.ico"), "wrong palette");
-            Require(entries[@"shell\2_clear"] == Path.Combine(icons, "clear.ico"), "wrong clear");
+            Require(entries[@"shell\2_note"] == Path.Combine(icons, "note.ico"), "wrong note");
+            Require(entries[@"shell\3_clear"] == Path.Combine(icons, "clear.ico"), "wrong clear");
         });
         Test("both neutral modes cover parent and every non-color command", () =>
         {
@@ -61,7 +62,7 @@ internal static class Program
                 string suffix = dark ? "white" : "black";
                 var entries = MenuIconRegistry.Entries(icons, IconStylePolicy.Resolve(3, dark), _ => true);
                 Require(entries[""] == Path.Combine(icons, "menu-" + suffix + ".ico"), "wrong parent");
-                foreach (string name in new[] { "palette", "custom", "clear", "manage", "pick", "undo" })
+                foreach (string name in new[] { "palette", "custom", "note", "clear", "manage", "pick", "undo" })
                     Require(entries.Values.Contains(Path.Combine(icons, "submenu", name + "-" + suffix + ".ico")), "missing " + name);
             }
         });
@@ -101,7 +102,7 @@ internal static class Program
             var entries = MenuIconRegistry.Entries(icons, 1, _ => false);
             Require(entries[""] == Path.Combine(icons, "menu.ico") && entries[@"shell\1_colors"] == Path.Combine(icons, "palette.ico"), "fallback wrong");
             entries = MenuIconRegistry.Entries(icons, 2, p => p.EndsWith("palette-black.ico"));
-            Require(entries[@"shell\1_colors"].EndsWith("palette-black.ico") && entries[@"shell\2_clear"].EndsWith("clear.ico"), "fallback not per-item");
+            Require(entries[@"shell\1_colors"].EndsWith("palette-black.ico") && entries[@"shell\2_note"].EndsWith("note.ico") && entries[@"shell\3_clear"].EndsWith("clear.ico"), "fallback not per-item");
         });
         Test("missing themed and custom assets fall back independently", () =>
         {

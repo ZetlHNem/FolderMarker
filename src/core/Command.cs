@@ -230,6 +230,19 @@ internal static partial class Program
                     // 用户看属性面板会以为文件夹被动过，这里全部还原。
                     swStep.Restart();
                     KeepInvisible(ioFolder, before);
+                    if (!string.IsNullOrWhiteSpace(ReadShellKey(snapshot, "InfoTip")))
+                    {
+                        // Explorer's native Comment column is backed by InfoTip and
+                        // requires the Shell ReadOnly customization bit to remain set.
+                        try
+                        {
+                            DirectoryInfo noteFolder = new DirectoryInfo(ioFolder);
+                            noteFolder.Attributes |= FileAttributes.ReadOnly;
+                            Directory.SetLastAccessTimeUtc(ioFolder, before.AccessUtc);
+                            Directory.SetLastWriteTimeUtc(ioFolder, before.WriteUtc);
+                        }
+                        catch { }
+                    }
                     if (tApi > 80 || swStep.ElapsedMilliseconds > 80)
                     {
                         DebugLog("slow set api=" + tApi + "ms restore=" + swStep.ElapsedMilliseconds + "ms " + folder);

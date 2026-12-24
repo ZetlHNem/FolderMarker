@@ -102,6 +102,12 @@
                                          Width="20" Height="20" />
                     </muxc:NavigationViewItem.Icon>
                 </muxc:NavigationViewItem>
+                <muxc:NavigationViewItem Content="备注管理" Tag="notes">
+                    <muxc:NavigationViewItem.Icon>
+                        <muxc:BitmapIcon x:Name="IconNotes" ShowAsMonochrome="False"
+                                         Width="20" Height="20" />
+                    </muxc:NavigationViewItem.Icon>
+                </muxc:NavigationViewItem>
                 <muxc:NavigationViewItem Content="守护进程" Tag="daemon">
                     <muxc:NavigationViewItem.Icon>
                         <muxc:BitmapIcon x:Name="IconDaemon" ShowAsMonochrome="False"

@@ -11,7 +11,7 @@ internal static class ManagerInstance
     private const string MutexName = @"Local\FolderMarkerResidentV3";
     internal const string HostClass = "FolderMarkerResidentHost3";
     internal static readonly int ActivateMessage = RegisterWindowMessageW("FolderMarker.Resident.Activate.v3");
-    private static readonly string[] Pages = { "general", "marks", "daemon", "roots", "log", "appearance", "settings", "about" };
+    private static readonly string[] Pages = { "general", "marks", "notes", "daemon", "roots", "log", "appearance", "settings", "about" };
     internal static int PageId(string tag) => 1 + Array.FindIndex(Pages, x => x.Equals(tag, StringComparison.OrdinalIgnoreCase));
     internal static string PageName(int id) => id > 0 && id <= Pages.Length ? Pages[id - 1] : null;
 

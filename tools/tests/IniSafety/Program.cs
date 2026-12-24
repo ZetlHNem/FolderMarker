@@ -12,6 +12,9 @@ using FolderMarker.WinUI3.Services;
 internal static partial class Program
 {
     private static string TestRoot;
+    private static readonly Dictionary<string, string> TestSettings = new(StringComparer.OrdinalIgnoreCase);
+    private static string GetSetting(string key, string fallback) => TestSettings.TryGetValue(key, out string value) ? value : fallback;
+    private static void SetSetting(string key, string value) => TestSettings[key] = value;
     private static readonly object _refreshGate = new();
     private static int ShellCalls;
     private static Action<string, string> ShellAction;
@@ -22,6 +25,7 @@ internal static partial class Program
     private const string LocalIconName = "FolderMarker.ico";
     private const uint FCSM_ICONFILE = 16, FCS_FORCEWRITE = 2;
     private const uint SHCNE_UPDATEITEM = 1, SHCNE_UPDATEDIR = 2, SHCNF_PATHW_FLUSH = 0;
+    private const uint SHCNF_PATHW_FLUSHNOWAIT = 0x2005;
 
     private struct SHFOLDERCUSTOMSETTINGS
     {
@@ -418,11 +422,12 @@ internal static partial class Program
         };
         try
         {
-            var selectedTests = args.Contains("--native-shell") ? EmbeddedIconNativeTests()
+            var selectedTests = args.Contains("--native-shell") ? EmbeddedIconNativeTests().Concat(FolderNoteNativeTests())
                 : MarkerSafetyTests().Concat(tests).Concat(CustomIconTests()).Concat(EmbeddedIconTests()).Concat(StyleRefreshTests());
             foreach (var test in selectedTests)
             {
                 ShellAction = null; StyleShellAction = null; AfterThumbnail = null;
+                TestSettings.Clear();
                 FolderIconStyle = FolderIconStylePolicy.Default;
                 try { test.Item2(); passed++; Console.WriteLine("PASS " + test.Item1); }
                 catch (Exception ex) { failed++; Console.WriteLine("FAIL " + test.Item1 + ": " + ex.Message); }

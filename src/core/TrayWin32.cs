@@ -39,6 +39,7 @@ internal static partial class Program
     private const int TrayCmdStopWatch = 6;
     private const int TrayCmdQuit = 7;
     private const int TrayCmdUpdate = 8;      // 「发现新版本 X」→ 打开管理台的关于页
+    private const int TrayCmdNotes = 9;       // 直达备注管理页
     private const int TrayCmdMarkBase = 1000;
 
     private const uint BIF_RETURNONLYFSDIRS = 0x0001;
@@ -554,6 +555,7 @@ internal static partial class Program
         if (!string.IsNullOrEmpty(latest))
             items.Add(TrayMenuItem.Item("发现新版本 " + latest, TrayCmdUpdate, "\uE896"));
         items.Add(TrayMenuItem.Item("打开管理", TrayCmdOpen, "\uE713"));
+        items.Add(TrayMenuItem.Item("备注管理", TrayCmdNotes, "\uE8A5"));
 
         items.Add(TrayMenuItem.Sep());
         items.Add(TrayMenuItem.Item("退出", TrayCmdQuit, "\uE7E8"));
@@ -572,6 +574,10 @@ internal static partial class Program
 
                 case TrayCmdUpdate:
                     App.ShowManager("general");
+                    break;
+
+                case TrayCmdNotes:
+                    App.ShowManager("notes");
                     break;
 
                 case TrayCmdScan:

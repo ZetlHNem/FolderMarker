@@ -74,7 +74,16 @@ internal static partial class Program
             DeleteTintedIcons(folder);
 
             swStep.Restart();
-            KeepInvisible(ioFolder, stored.Valid ? stored : current, true, !stored.Valid);
+            FolderState restoreFolder = stored.Valid ? stored : current;
+            // InfoTip is an independent ShellClassInfo setting and may have been
+            // added while the folder was marked. Keep the folder customizable
+            // after removing our icon, so Explorer still exposes its remark column.
+            if (!string.IsNullOrWhiteSpace(ReadShellKey(snapshot, "InfoTip")))
+            {
+                restoreFolder.Valid = true;
+                restoreFolder.Attributes |= FileAttributes.System | FileAttributes.ReadOnly;
+            }
+            KeepInvisible(ioFolder, restoreFolder, true, !restoreFolder.Valid);
             if (tApi > 80 || swStep.ElapsedMilliseconds > 80)
             {
                 DebugLog("slow clear api=" + tApi + "ms restore=" + swStep.ElapsedMilliseconds + "ms " + folder);
@@ -542,15 +551,16 @@ internal static partial class Program
         try { MessageBoxW(IntPtr.Zero, text, caption, type); } catch { }
     }
 
-    private static void NotifyFolder(string folder)
+    private static void NotifyFolder(string folder, bool waitForShell = true)
     {
         try
         {
-            NotifyPath(SHCNE_UPDATEITEM, SHCNF_PATHW_FLUSH, folder, IntPtr.Zero);
+            uint flags = waitForShell ? SHCNF_PATHW_FLUSH : SHCNF_PATHW_FLUSHNOWAIT;
+            NotifyPath(SHCNE_UPDATEITEM, flags, folder, IntPtr.Zero);
             string parent = Path.GetDirectoryName(folder);
             if (!string.IsNullOrEmpty(parent) && Directory.Exists(Io(parent)))
             {
-                NotifyPath(SHCNE_UPDATEDIR, SHCNF_PATHW_FLUSH, parent, IntPtr.Zero);
+                NotifyPath(SHCNE_UPDATEDIR, flags, parent, IntPtr.Zero);
             }
         }
         catch { }

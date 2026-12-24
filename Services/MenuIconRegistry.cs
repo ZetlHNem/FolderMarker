@@ -6,13 +6,15 @@ using Microsoft.Win32;
 
 namespace FolderMarker.WinUI3.Services
 {
-    /// <summary>One classic-menu icon mapping for settings and background theme updates.</summary>
+    /// <summary>Classic-menu icon mappings, including the note action and theme updates.</summary>
     internal static class MenuIconRegistry
     {
         private const string Root = @"Software\Classes\Directory\shell\FolderMarker";
         private static readonly string[] Colors = { "red", "orange", "yellow", "green", "blue", "purple", "gray" };
 
         // Pure path mapping: safe to exercise without the installed menu/registry.
+        // Keep these key names in sync with Installer.RegisterMenu.
+
         internal static Dictionary<string, string> Entries(string icons, int choice, Func<string, bool> exists, bool dark = false)
         {
             choice = IconStylePolicy.Validate(choice);
@@ -41,8 +43,9 @@ namespace FolderMarker.WinUI3.Services
                 [@"shell\1_icon"] = Select("custom"),
                 [@"shell\1_colors\shell\8_pick"] = Select("pick"),
                 [@"shell\1_colors\shell\9_undo"] = Select("undo"),
-                [@"shell\2_clear"] = Select("clear"),
-                [@"shell\3_manage"] = Select("manage"),
+                [@"shell\2_note"] = Select("note"),
+                [@"shell\3_clear"] = Select("clear"),
+                [@"shell\4_manage"] = Select("manage"),
             };
             for (int i = 0; i < Colors.Length; i++)
                 entries[@"shell\1_colors\shell\" + (i + 1) + "_" + Colors[i]] = Path.Combine(icons, Colors[i] + ".ico");

@@ -1,4 +1,4 @@
-﻿# Strict build-only path: fresh native DLL + sparse package, no registration,
+# Strict build-only path: fresh native DLL + sparse package, no registration,
 # Explorer restart, certificate creation/import, installed-file fallback or cleanup.
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
@@ -15,7 +15,7 @@ $stage = Join-Path $root ('build\shell-stage-' + [guid]::NewGuid().ToString('N')
 $package = Join-Path $stage 'package'
 New-Item -ItemType Directory -Path $package -Force | Out-Null
 $native = Join-Path $stage 'FolderMarker.Shell.dll'
-& $zig cc -shared -O2 -o $native "$root\src\shell\shell_native.c" -lole32 -lshlwapi -luser32 -lkernel32
+& $zig cc -shared -O2 -o $native "$root\src\shell\shell_native.c" "$root\src\shell\property_page.c" "$root\src\shell\folder_note_store.c" -lole32 -lshlwapi -luser32 -lkernel32 -lcomctl32 -lgdi32
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $native)) { throw 'Fresh native compilation failed; no fallback allowed' }
 & "$sdk\mt.exe" -nologo -manifest "$root\src\shell\shell.manifest" "-outputresource:$native;#2"
 if ($LASTEXITCODE -ne 0) { throw 'Native manifest embedding failed' }

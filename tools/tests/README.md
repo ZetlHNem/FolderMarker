@@ -136,7 +136,7 @@ IniSafety 默认还编译正式 EmbeddedIcon，实现 Z85 分块、可选 Brotli
 & .\tools\dotnet\dotnet.exe run --project .\tools\tests\IniSafety\IniSafety.csproj --configuration Release --no-launch-profile -- --native-shell
 ~~~
 
-四项原生检查中，一项验证上色和切换样式时 Shell 资源号与最终 INI 一致，另三项分别使用 64 KiB、512 KiB、2 MiB 的有效传统 ICO（附加随机尾部数据以覆盖大文件且保留原始字节），通过实际 SHGetSetFolderCustomSettings 设置/清除，经 Windows INI 接口查询最终图标引用，再模拟空本机缓存还原完整图像。不会访问已安装设置、修改注册表或测试真实 SMB。实现和实际两机验收步骤见 docs/embedded-icon-sync.md。
+四项图标原生检查中，一项验证上色和切换样式时 Shell 资源号与最终 INI 一致，另三项分别使用 64 KiB、512 KiB、2 MiB 的有效传统 ICO（附加随机尾部数据以覆盖大文件且保留原始字节），通过实际 SHGetSetFolderCustomSettings 设置/清除，经 Windows INI 接口查询最终图标引用，再模拟空本机缓存还原完整图像。另有五项文件夹备注原生检查：通过 SHGetSetFolderCustomSettings 写入 InfoTip，核对 InfoTip 与 System.Comment 同值，验证清空后文件夹属性恢复、图标标记前后备注仍可读取，并覆盖旧版显示选项迁移及“备注列”本机偏好按父级资源管理器视图区分。自动测试不修改真实 Explorer 列布局；IColumnManager 增删列另用独立临时目录手动验证，并确认保留已有列以及关闭/重开后的状态。普通文件夹的备注列与 InfoTip 仍共用同一个备注值；测试不会访问已安装设置、修改注册表或测试真实 SMB。
 
 ## 右键菜单图标
 

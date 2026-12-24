@@ -25,6 +25,7 @@ internal static partial class Program
     private const int SHCNE_ASSOCCHANGED = 0x08000000;
     private const uint SHCNF_IDLIST = 0x0000;
     private const uint SHCNF_PATHW_FLUSH = 0x1005; // PATHW(0x0005) | FLUSH(0x1000)
+    private const uint SHCNF_PATHW_FLUSHNOWAIT = 0x2005; // Start delivery, but do not wait for clients
 
     private static readonly string[] ValidColors =
         new string[] { "red", "orange", "yellow", "green", "blue", "purple", "gray" };

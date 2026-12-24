@@ -15,6 +15,7 @@ namespace FolderMarker.WinUI3
         /// <summary>非空表示本次进程是安装程序 / 卸载程序，不是管理台。</summary>
         private static string _mode;
         private static string[] _customIconFolders;
+        private static string _folderNoteFolder;
 
         internal static void StartCustomIcon(string[] folders)
         {
@@ -150,6 +151,13 @@ namespace FolderMarker.WinUI3
             Application.Start((p) => new App());
         }
 
+        /// <summary>Explorer 的「添加备注」动作：打开独立的界面原型窗口。</summary>
+        public static void StartFolderNote(string folder)
+        {
+            _folderNoteFolder = folder;
+            Application.Start((p) => new App());
+        }
+
         protected override void OnLaunched(LaunchActivatedEventArgs args)
         {
             EnsureUiSynchronizationContext();
@@ -161,6 +169,24 @@ namespace FolderMarker.WinUI3
                 MainWindowHandle = WinRT.Interop.WindowNative.GetWindowHandle(custom);
                 custom.Closed += (s, e) => Exit();
                 custom.Activate();
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_folderNoteFolder))
+            {
+                try
+                {
+                    var note = new FolderNoteWindow(_folderNoteFolder);
+                    _window = note;
+                    MainWindowHandle = WinRT.Interop.WindowNative.GetWindowHandle(note);
+                    note.Closed += (s, e) => Exit();
+                    note.Activate();
+                }
+                catch (Exception ex)
+                {
+                    LogCrash("FolderNoteWindow", ex);
+                    throw;
+                }
                 return;
             }
 

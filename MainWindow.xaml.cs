@@ -46,6 +46,7 @@ namespace FolderMarker.WinUI3
             // 侧边栏用微软 Fluent Emoji 3D 资源（Windows 11 同风格），颜色/光影都在 PNG 里
             SetSidebarIcon(IconGeneral, "general.png");
             SetSidebarIcon(IconMarks, "marks.png");
+            SetSidebarIcon(IconNotes, "log.png");
             SetSidebarIcon(IconDaemon, "daemon.png");
             SetSidebarIcon(IconRoots, "roots.png");
             SetSidebarIcon(IconLog, "log.png");
@@ -267,6 +268,7 @@ namespace FolderMarker.WinUI3
             switch ((string)item.Tag)
             {
                 case "general": page = typeof(GeneralPage); break;
+                case "notes": page = typeof(NotesPage); break;
                 case "daemon": page = typeof(DaemonPage); break;
                 case "roots": page = typeof(RootsPage); break;
                 case "log": page = typeof(LogPage); break;

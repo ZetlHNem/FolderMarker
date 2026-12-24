@@ -52,6 +52,26 @@ namespace FolderMarker.WinUI3
                     }
                 }
 
+                if (head == "note")
+                {
+                    if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]) || !System.IO.Directory.Exists(args[1]))
+                    {
+                        global::Program.NativeMessageBox("目标文件夹不存在或无法访问。", "文件夹备注", 0x30);
+                        return 1;
+                    }
+                    try
+                    {
+                        App.StartFolderNote(args[1]);
+                        return 0;
+                    }
+                    catch (Exception ex)
+                    {
+                        App.LogCrash("StartFolderNote", ex);
+                        global::Program.NativeMessageBox("无法打开文件夹备注窗口：\n" + ex.Message, "文件夹备注", 0x30);
+                        return 1;
+                    }
+                }
+
                 if (head == "setup")
                 {
                     try

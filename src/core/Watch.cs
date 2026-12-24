@@ -790,6 +790,8 @@ internal static partial class Program
             if (stop.IsCancellationRequested) return 0;
             try { RebuildWatchers(ReadMarkedNormalized(), stop); }
             catch (Exception ex) { DebugLog("watch 建立 watcher 失败: " + ex.Message); }
+            try { ReconcileFolderNotes(); }
+            catch (Exception ex) { DebugLog("watch 备注恢复失败: " + ex.Message); }
 
             while (!stop.IsCancellationRequested)
             {
@@ -815,6 +817,9 @@ internal static partial class Program
                 int signal = WaitHandle.WaitAny(signals, iv * 1000);
                 if (signal == 0) break;
                 if (signal == 1) continue;
+
+                try { ReconcileFolderNotes(); }
+                catch (Exception ex) { DebugLog("watch 备注恢复失败: " + ex.Message); }
 
                 // 托盘里可暂停：暂停时只跳过巡检，watcher 即时响应照常
                 if (GetSettingInt("Paused", 0) == 1) { continue; }

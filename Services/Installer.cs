@@ -26,7 +26,7 @@ namespace FolderMarker.WinUI3.Services
     {
         public const string AppName = "文件夹标记";
         public const string Publisher = "FolderMarker";
-        public const string Version = "3.2.2";
+        public const string Version = "3.3.0";
         public const int ShellExtVer = 25;   // v25: canonical FolderMarker.exe command target
 
         /// <summary>老版本 Inno 生成的卸载项，升级时要摘掉，否则「应用和功能」里会留一条死链。</summary>
@@ -109,10 +109,20 @@ namespace FolderMarker.WinUI3.Services
 
             // 首装或缺少旧包的恢复文件时不主动注销；若 DLL 被锁，交给文件事务安全失败。
             bool canRestore = InstallPolicy.MenuFiles.All(name => File.Exists(Path.Combine(target, name)));
-            if (canRestore && !ExplorerGuard.ReleaseShellExtension(Path.Combine(target, "FolderMarker.Shell.dll"),
-                progress, (step, detail, pct) => Report(progress, step, detail, pct)))
-                throw new OperationCanceledException("已取消释放菜单扩展。");
+            string shellDll = Path.Combine(target, "FolderMarker.Shell.dll");
+            bool infoTipWasRegistered = InfoTipRegistration.IsRegisteredTo(target);
+            if (infoTipWasRegistered)
+                InfoTipRegistration.Unregister();
 
+            if (canRestore && !ExplorerGuard.ReleaseShellExtension(shellDll,
+                progress, (step, detail, pct) => Report(progress, step, detail, pct)))
+            {
+                if (infoTipWasRegistered)
+                    InfoTipRegistration.Register(target);
+                throw new OperationCanceledException("已取消释放菜单扩展。");
+            }
+
+            bool menuWasUnregistered = canRestore && ExplorerGuard.UnregisteredThisRun;
             InstallPolicy.CopyWithRecovery(() =>
             {
                 Report(progress, "正在复制程序文件…", "0 / " + copies.Count, 5);
@@ -122,11 +132,16 @@ namespace FolderMarker.WinUI3.Services
                     if (index % 8 == 0 || index == copies.Count)
                         Report(progress, "正在复制程序文件…", index + " / " + copies.Count, pct);
                 });
-            }, canRestore && ExplorerGuard.UnregisteredThisRun, () =>
+            }, menuWasUnregistered || infoTipWasRegistered, () =>
             {
-                Report(progress, "正在恢复旧版右键菜单…", "", 0);
-                InstallShellExtension(target, null, restoring: true);
-                ExplorerGuard.ReloadExplorerIfNeeded();
+                if (menuWasUnregistered)
+                {
+                    Report(progress, "正在恢复旧版右键菜单…", "", 0);
+                    InstallShellExtension(target, null, restoring: true);
+                    ExplorerGuard.ReloadExplorerIfNeeded();
+                }
+                if (infoTipWasRegistered)
+                    InfoTipRegistration.Register(target);
             });
 
             // 3. 老布局清理：2.x 把程序文件直接铺在数据目录里
@@ -161,13 +176,30 @@ namespace FolderMarker.WinUI3.Services
 
         internal static string RegisterMenu(string target, IProgress<InstallProgress> progress)
         {
+            string error = null;
+            try
+            {
+                // IQueryInfo is a classic per-user Shell association. Register it
+                // independently of the optional Win11 sparse package so the
+                // hover note still works when package deployment is unavailable.
+                InfoTipRegistration.Register(target);
+            }
+            catch (Exception ex)
+            {
+                error = "悬停备注提示注册失败：" + ex.Message;
+            }
+
             try
             {
                 InstallShellExtension(target, progress);
                 ExplorerGuard.ReloadExplorerIfNeeded();
-                return null;
+                return error;
             }
-            catch (Exception ex) { return ex.Message; }
+            catch (Exception ex)
+            {
+                string menuError = ex.Message;
+                return string.IsNullOrEmpty(error) ? menuError : error + Environment.NewLine + menuError;
+            }
         }
 
         // ================= 卸载 =================
@@ -440,7 +472,20 @@ namespace FolderMarker.WinUI3.Services
                     }
                 }
 
-                using (var clear = root.CreateSubKey(@"shell\2_clear"))
+                // 1.x 版本已经写过 2_clear / 3_manage / 4_note；先移除旧键，
+                // 再写入新的相对顺序，避免升级后出现重复的清除或备注菜单项。
+                foreach (var oldKey in new[] { @"shell\2_clear", @"shell\3_manage", @"shell\4_note" })
+                    root.DeleteSubKeyTree(oldKey, false);
+
+                using (var note = root.CreateSubKey(@"shell\2_note"))
+                {
+                    note.SetValue("", "添加备注", RegistryValueKind.String);
+                    note.SetValue("Icon", subIcon("note"), RegistryValueKind.String);
+                    using (var cmd = note.CreateSubKey("command"))
+                        cmd.SetValue("", "\"" + exe + "\" note \"%1\"", RegistryValueKind.String);
+                }
+
+                using (var clear = root.CreateSubKey(@"shell\3_clear"))
                 {
                     clear.SetValue("", "清除标记", RegistryValueKind.String);
                     clear.SetValue("Icon", subIcon("clear"), RegistryValueKind.String);
@@ -458,13 +503,15 @@ namespace FolderMarker.WinUI3.Services
                     custom.SetValue("ExplorerCommandHandler", ClassicIconRegistration.ClassId, RegistryValueKind.String);
                 }
 
-                using (var manage = root.CreateSubKey(@"shell\3_manage"))
+                using (var manage = root.CreateSubKey(@"shell\4_manage"))
                 {
                     manage.SetValue("", "管理", RegistryValueKind.String);
                     manage.SetValue("Icon", subIcon("manage"), RegistryValueKind.String);
                     using (var cmd = manage.CreateSubKey("command"))
                         cmd.SetValue("", "\"" + exe + "\" ui", RegistryValueKind.String);
                 }
+
+
             }
 
             CleanLegacyMenuKeys();
@@ -603,6 +650,7 @@ namespace FolderMarker.WinUI3.Services
         private static void RemoveRegistry()
         {
             try { Registry.CurrentUser.DeleteSubKeyTree(MenuRoot, false); } catch { }
+            InfoTipRegistration.Unregister();
             try
             {
                 using var classes = Registry.CurrentUser.OpenSubKey(@"Software\Classes", writable: true);

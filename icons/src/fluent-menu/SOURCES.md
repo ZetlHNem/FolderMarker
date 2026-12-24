@@ -39,3 +39,7 @@ Clear E keeps its previous pipeline: `python tools/prepare_menu_sources.py`,
 `python tools/make_menu_icons.py`. The Python generators only rewrite clear;
 palette/manage ICOs are read for the legacy comparison sheet. They must not
 replace H/L or custom A.
+- Note: Microsoft Fluent UI System Icons, Document Edit 24 Filled.
+  https://github.com/microsoft/fluentui-system-icons/blob/main/assets/Document%20Edit/SVG/ic_fluent_document_edit_24_filled.svg
+  The paper and pen paths are retained and recolored for the menu's color,
+  white, and black variants. Upstream icon license: MIT.
