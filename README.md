@@ -2,7 +2,7 @@
 
 # 文件夹标记 · FolderMarker
 
-![version](https://img.shields.io/badge/version-3.3.0-blue)
+![version](https://img.shields.io/badge/version-3.3.2-blue)
 ![platform](https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-0078D6)
 ![.NET](https://img.shields.io/badge/.NET-8.0%20self--contained-512BD4)
 ![ui](https://img.shields.io/badge/UI-WinUI%203-0078D4)
@@ -17,6 +17,11 @@
 
 <img src="docs/banner.png" alt="文件夹标记界面展示" width="100%">
 
+## v3.3.2 资源管理器恢复与备注管理优化
+
+- 安装和注册 Shell 扩展时，资源管理器窗口会在后台恢复，不抢占前台，并保留原来的位置、大小和窗口状态。
+- 安装失败或注册流程中断时也会恢复资源管理器，避免桌面停留在无外壳状态；重复启动资源管理器的情况已收敛。
+- 备注管理页改成与标记清单一致的表格布局，统一表头、内容列宽和行高，文件夹名称左侧使用对应的文件夹图标。
 ## v3.3.0 文件夹备注
 
 **文件夹备注功能正式加入。** 右键文件夹选择「添加备注」，可以保存一条与文件夹绑定的备注，并选择它出现的位置。
@@ -117,7 +122,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build_all.ps1
 1. 编译 WinUI 3 主程序与独立卸载入口 `Uninstall.exe`
 2. 整理运行资源，裁剪多余语言目录
 3. 编译原生 COM DLL（`FolderMarker.Shell.dll`）、打包并签名 `dist\FolderMarkerShell.msix`
-4. 检测到 Inno Setup 7 时，自动打 `dist\FolderMarker-setup-v3.3.0.exe`；没装则跳过安装包，其余照常完成
+4. 检测到 Inno Setup 7 时，自动打 `dist\FolderMarker-setup-v3.3.2.exe`；没装则跳过安装包，其余照常完成
 
 **前置条件**：Windows + .NET 8 SDK（项目自带 `tools\dotnet`）、zig（`tools\zig`）、Windows SDK 构建工具（`tools\sdktools`）。Inno Setup 7 只影响最后的安装包步骤。
 

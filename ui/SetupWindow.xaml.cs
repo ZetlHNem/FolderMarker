@@ -366,6 +366,9 @@ namespace FolderMarker.WinUI3
                 catch (Exception ex)
                 {
                     App.LogLine("Install threw: " + ex);
+                    // 如果安装已经让 helper 停掉 Explorer，失败回滚后也要先
+                    // 通知 helper 恢复桌面，不能把用户留在无外壳状态。
+                    try { ExplorerGuard.ReloadExplorerIfNeeded(); } catch { }
                     string msg = ex.Message;
                     _q.TryEnqueue(() => ShowError(msg));
                 }

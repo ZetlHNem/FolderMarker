@@ -25,30 +25,50 @@ namespace FolderMarker.WinUI3.Services
         // 本次安装是否注销过菜单扩展包。注销过的必须在注册回来后重启 Explorer，
         // 否则新版 COM 扩展不会加载；全新安装没注销过则不必打断桌面。
         private static bool _unregisteredThisRun;
+
+        // 如果旧 DLL 在注销包后仍被 COM 代理进程占用，安装会先让独立 helper
+        // 记录窗口并停掉 Explorer，然后在文件复制和重新注册期间保持 Explorer 退出。
+        // 安装结束时再通知 helper 启动 Explorer，一次重启同时完成释放和加载新版。
+        private static string _installHandoffDir;
+
         internal static bool UnregisteredThisRun => _unregisteredThisRun;
 
         /// <summary>
-        /// 安装末尾调用：仅当本次注销过菜单扩展包时重启一次 Explorer。
+        /// 安装末尾调用：完成 Explorer 释放交接，或者在普通情况下重启一次 Explorer。
         /// 重启前记录窗口，重启后静默恢复（不抢焦点、不膨胀进程）。
         /// </summary>
         public static void ReloadExplorerIfNeeded()
         {
+            string handoff = _installHandoffDir;
+            if (!string.IsNullOrEmpty(handoff))
+            {
+                _installHandoffDir = null;
+                _unregisteredThisRun = false;
+                try
+                {
+                    File.WriteAllText(Path.Combine(handoff, "continue.flag"), "1");
+                }
+                catch { }
+                return;
+            }
+
             if (!_unregisteredThisRun) { return; }
             _unregisteredThisRun = false;
 
             // 不在安装进程里同步重启 Explorer —— 实测会卡死（explorer 被杀时
             // 影响从它启动的进程树，Shell COM 在外壳未就绪时挂起）。
             // 改为：启动独立 helper 进程，由它在 Explorer 稳定后自己枚举窗口并恢复。
-            // 安装进程不碰 Shell COM，只传一个空标记文件。
             try
             {
                 string exe = Process.GetCurrentProcess().MainModule.FileName;
-                var psi = new ProcessStartInfo(exe, "shell-reload")
+                var psi = new ProcessStartInfo
                 {
-                    UseShellExecute = true,
+                    FileName = exe,
+                    UseShellExecute = false,
                     CreateNoWindow = true,
                     WindowStyle = ProcessWindowStyle.Hidden
                 };
+                psi.ArgumentList.Add("shell-reload");
                 Process.Start(psi);
             }
             catch { }
@@ -87,12 +107,85 @@ namespace FolderMarker.WinUI3.Services
             }
 
             // ---- 第 2 步 ----
-            // 包已注销但 DLL 仍被占用，说明 Explorer 还加载着旧 DLL。
-            // 不在安装进程里杀 Explorer（实测会卡死）—— 只记录窗口，交给
-            // ReloadExplorerIfNeeded 启动的独立 helper 统一重启+恢复。
-            // 这里直接返回 true，让安装继续；复制阶段若仍占用会报明确错误。
-            report("正在释放菜单扩展…", unregistered ? "等待文件释放" : "未能注销，将尝试复制", 3);
+            // 注销包后仍被占用时，不能直接进入复制阶段：旧实现会在这里
+            // 放行，随后 PayloadCopy 在复制 Shell DLL 时失败并回滚。
+            // 让独立 helper 先停掉 Explorer，并在安装完成前保持外壳退出，
+            // 这样既能释放 DLL，也只需要一次 Explorer 重启。
+            if (!CanWrite(targetDll))
+            {
+                report("正在释放菜单扩展…", "重启资源管理器以释放占用", 3);
+                StartInstallHandoff(targetDll);
+                report("正在释放菜单扩展…", "已释放", 3);
+            }
+            else
+            {
+                report("正在释放菜单扩展…", unregistered ? "等待文件释放" : "未能注销，将尝试复制", 3);
+            }
             return true;
+        }
+
+        /// <summary>
+        /// 让独立 shell-reload helper 记录并关闭 Explorer，直到安装末尾再恢复。
+        /// 这样不会在安装进程中直接杀 Explorer，也不会让文件复制和 Shell 重启并行。
+        /// </summary>
+        private static void StartInstallHandoff(string targetDll)
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "FM-ShellHandoff-" + Guid.NewGuid().ToString("N"));
+            string released = Path.Combine(dir, "released.flag");
+            string releaseFailed = Path.Combine(dir, "release-failed.flag");
+            Directory.CreateDirectory(dir);
+
+            try
+            {
+                string exe = Process.GetCurrentProcess().MainModule?.FileName;
+                if (string.IsNullOrEmpty(exe) || !File.Exists(exe))
+                    throw new IOException("找不到安装程序，无法释放资源管理器扩展。");
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = exe,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                psi.ArgumentList.Add("shell-reload");
+                psi.ArgumentList.Add("--install-handoff");
+                psi.ArgumentList.Add(dir);
+                psi.ArgumentList.Add(targetDll);
+                using var helper = Process.Start(psi);
+                if (helper == null)
+                    throw new IOException("无法启动资源管理器释放程序。");
+
+                DateTime deadline = DateTime.UtcNow.AddSeconds(30);
+                while (DateTime.UtcNow < deadline)
+                {
+                    if (File.Exists(released))
+                    {
+                        // released.flag 由 helper 在确认 DLL 可独占写入后才创建。
+                        for (int i = 0; i < 30; i++)
+                        {
+                            if (CanWrite(targetDll))
+                            {
+                                _installHandoffDir = dir;
+                                return;
+                            }
+                            Thread.Sleep(100);
+                        }
+                    }
+                    if (File.Exists(releaseFailed) || helper.HasExited) break;
+                    Thread.Sleep(100);
+                }
+
+                try { File.WriteAllText(Path.Combine(dir, "continue.flag"), "1"); } catch { }
+                throw new IOException("菜单扩展仍被其他程序占用，无法覆盖安装。请关闭正在读取文件夹信息的程序后重试。");
+            }
+            catch
+            {
+                try { File.WriteAllText(Path.Combine(dir, "continue.flag"), "1"); } catch { }
+                // helper 自己在恢复 Explorer 后清理交接目录；这里不能抢先删除，
+                // 否则它可能看不到 continue.flag 而等待到超时。
+                throw;
+            }
         }
 
         /// <summary>注销菜单扩展包，让 Explorer 主动卸载 COM DLL</summary>

@@ -5,32 +5,42 @@
     xmlns:local="using:FolderMarker.WinUI3.Services">
 
     <Page.Resources>
+        <!-- 行：文件夹 / 备注 / 状态。列宽必须和表头保持一致。 -->
         <DataTemplate x:Key="NoteTemplate" x:DataType="local:FolderNoteSummary">
-            <Grid MinHeight="78" Padding="14,10" ColumnSpacing="12">
+            <Grid Height="70" Padding="16,0" ColumnSpacing="12">
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="2*" />
                     <ColumnDefinition Width="3*" />
-                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="110" />
                 </Grid.ColumnDefinitions>
-                <FontIcon Glyph="&#xE8A5;" FontSize="18" VerticalAlignment="Top"
-                          Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                <StackPanel Grid.Column="1" Spacing="2">
-                    <TextBlock Text="{x:Bind FolderName}" FontSize="14" FontWeight="SemiBold"
+
+                <Grid Grid.Column="0" ColumnSpacing="10" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="24" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <FontIcon Grid.Column="0" Glyph="&#xE8B7;" FontSize="18"
+                              HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,3,0,0"
+                              Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="{x:Bind FolderName}" FontSize="14" FontWeight="SemiBold"
+                                   TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{x:Bind FolderPath}" FontSize="11"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                   TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                </Grid>
+
+                <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                    <TextBlock Text="{x:Bind Note}" FontSize="13" TextWrapping="NoWrap"
                                TextTrimming="CharacterEllipsis" />
-                    <TextBlock Text="{x:Bind FolderPath}" FontSize="11"
-                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                               TextTrimming="CharacterEllipsis" />
-                </StackPanel>
-                <StackPanel Grid.Column="2" Spacing="3">
-                    <TextBlock Text="{x:Bind Note}" FontSize="13" TextWrapping="Wrap"
-                               MaxLines="2" TextTrimming="CharacterEllipsis" />
                     <TextBlock Text="{x:Bind DisplayModesText}" FontSize="11"
                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-                <TextBlock Grid.Column="3" Text="{x:Bind StatusText}" FontSize="11"
-                           VerticalAlignment="Top" Margin="8,2,0,0"
+
+                <TextBlock Grid.Column="2" Text="{x:Bind StatusText}" FontSize="11"
+                           VerticalAlignment="Center" HorizontalAlignment="Right"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </Grid>
         </DataTemplate>
@@ -70,12 +80,43 @@
 
                 <Border Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
                         BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                        CornerRadius="8" MinHeight="240">
+                        CornerRadius="8" MinHeight="112" VerticalAlignment="Top">
                     <Grid>
-                        <ListView x:Name="NoteList" SelectionMode="Single"
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="40" />
+                            <RowDefinition Height="1" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- 表头和行使用完全相同的列定义，避免列内容左右错位。 -->
+                        <Grid Padding="16,0" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="2*" />
+                                <ColumnDefinition Width="3*" />
+                                <ColumnDefinition Width="110" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="文件夹" FontSize="12" VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Grid.Column="1" Text="备注" FontSize="12" VerticalAlignment="Center"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                            <TextBlock Grid.Column="2" Text="状态" FontSize="12" VerticalAlignment="Center"
+                                       HorizontalAlignment="Right"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        </Grid>
+                        <Rectangle Grid.Row="1" Fill="{ThemeResource DividerStrokeColorDefaultBrush}" Margin="16,0" />
+
+                        <ListView x:Name="NoteList" Grid.Row="2" SelectionMode="Single" Padding="0"
+                                  ScrollViewer.VerticalScrollBarVisibility="Disabled"
                                   ItemTemplate="{StaticResource NoteTemplate}"
-                                  SelectionChanged="NoteList_SelectionChanged" />
-                        <TextBlock x:Name="EmptyText" Text="还没有保存的文件夹备注"
+                                  SelectionChanged="NoteList_SelectionChanged">
+                            <ListView.ItemContainerStyle>
+                                <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
+                                    <Setter Property="MinHeight" Value="0" />
+                                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                </Style>
+                            </ListView.ItemContainerStyle>
+                        </ListView>
+                        <TextBlock x:Name="EmptyText" Grid.Row="2" Text="还没有保存的文件夹备注"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    FontSize="14" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                                    Visibility="Collapsed" />

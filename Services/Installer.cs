@@ -26,7 +26,7 @@ namespace FolderMarker.WinUI3.Services
     {
         public const string AppName = "文件夹标记";
         public const string Publisher = "FolderMarker";
-        public const string Version = "3.3.0";
+        public const string Version = "3.3.2";
         public const int ShellExtVer = 25;   // v25: canonical FolderMarker.exe command target
 
         /// <summary>老版本 Inno 生成的卸载项，升级时要摘掉，否则「应用和功能」里会留一条死链。</summary>
@@ -192,13 +192,17 @@ namespace FolderMarker.WinUI3.Services
             try
             {
                 InstallShellExtension(target, progress);
-                ExplorerGuard.ReloadExplorerIfNeeded();
                 return error;
             }
             catch (Exception ex)
             {
                 string menuError = ex.Message;
                 return string.IsNullOrEmpty(error) ? menuError : error + Environment.NewLine + menuError;
+            }
+            finally
+            {
+                // 无论注册成功还是失败，都要让安装专用 helper 恢复 Explorer。
+                ExplorerGuard.ReloadExplorerIfNeeded();
             }
         }
 
